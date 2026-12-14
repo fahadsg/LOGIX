@@ -1,21 +1,21 @@
-import { lazy, Suspense } from 'react'
+import { lazy } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuth, can } from './data/auth.jsx'
 import Login from './pages/Login.jsx'
-import Customers from './pages/Customers.jsx'
-import CustomerDetail from './pages/CustomerDetail.jsx'
-import Billing from './pages/Billing.jsx'
-import InvoiceDetail from './pages/InvoiceDetail.jsx'
+import Onboarding from './pages/Onboarding.jsx'
+const Customers = lazy(() => import('./pages/Customers.jsx'))
+const CustomerDetail = lazy(() => import('./pages/CustomerDetail.jsx'))
+const Billing = lazy(() => import('./pages/Billing.jsx'))
+const InvoiceDetail = lazy(() => import('./pages/InvoiceDetail.jsx'))
 import Layout from './components/Layout.jsx'
-import Dashboard from './pages/Dashboard.jsx'
-import Shipments from './pages/Shipments.jsx'
-import ShipmentDetail from './pages/ShipmentDetail.jsx'
-import Tracking from './pages/Tracking.jsx'
-import ComingSoon from './pages/ComingSoon.jsx'
-import ShipmentForm from './pages/ShipmentForm.jsx'
-import Fleet from './pages/Fleet.jsx'
-import Warehouses from './pages/Warehouses.jsx'
-import { useT } from './i18n/index.jsx'
+const Dashboard = lazy(() => import('./pages/Dashboard.jsx'))
+const Shipments = lazy(() => import('./pages/Shipments.jsx'))
+const ShipmentDetail = lazy(() => import('./pages/ShipmentDetail.jsx'))
+const Tracking = lazy(() => import('./pages/Tracking.jsx'))
+const Settings = lazy(() => import('./pages/Settings.jsx'))
+const ShipmentForm = lazy(() => import('./pages/ShipmentForm.jsx'))
+const Fleet = lazy(() => import('./pages/Fleet.jsx'))
+const Warehouses = lazy(() => import('./pages/Warehouses.jsx'))
 const LiveMap = lazy(() => import('./pages/LiveMap.jsx'))
 
 function RequireAuth({ children }) {
@@ -23,6 +23,7 @@ function RequireAuth({ children }) {
   const location = useLocation()
   if (!ready) return null
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+  if (user.needsOnboarding) return <Onboarding />
   return children
 }
 
@@ -33,7 +34,6 @@ function Allow({ perm, children }) {
 }
 
 export default function App() {
-  const { t } = useT()
   return (
     <Routes>
       <Route path="login" element={<Login />} />
@@ -43,7 +43,7 @@ export default function App() {
         <Route path="shipments/new" element={<ShipmentForm />} />
         <Route path="shipments/:id" element={<ShipmentDetail />} />
         <Route path="shipments/:id/edit" element={<ShipmentForm />} />
-        <Route path="map" element={<Allow perm="map"><Suspense fallback={<p className="text-sm text-slate-500">{t("Loading map…")}</p>}><LiveMap /></Suspense></Allow>} />
+        <Route path="map" element={<Allow perm="map"><LiveMap /></Allow>} />
         <Route path="tracking" element={<Tracking />} />
         <Route path="fleet" element={<Allow perm="fleet"><Fleet /></Allow>} />
         <Route path="warehouses" element={<Allow perm="warehouses"><Warehouses /></Allow>} />
@@ -51,7 +51,7 @@ export default function App() {
         <Route path="customers/:id" element={<Allow perm="customers"><CustomerDetail /></Allow>} />
         <Route path="billing" element={<Allow perm="billing"><Billing /></Allow>} />
         <Route path="billing/:id" element={<Allow perm="billing"><InvoiceDetail /></Allow>} />
-        <Route path="settings" element={<Allow perm="settings"><ComingSoon title={t("Settings")} phase={4} /></Allow>} />
+        <Route path="settings" element={<Allow perm="settings"><Settings /></Allow>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

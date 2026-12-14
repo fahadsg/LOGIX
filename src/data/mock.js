@@ -176,3 +176,17 @@ export const seedInvoices = (() => {
 
 export const fmtMoney = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 export const isOverdue = (inv, now = new Date()) => inv.status === 'Unpaid' && new Date(inv.dueAt) < now
+
+// Workspace (tenant) the demo data belongs to. In Supabase every row carries org_id.
+export const DEMO_ORG_ID = '00000000-0000-4000-8000-000000000001'
+export const seedOrganization = {
+  id: DEMO_ORG_ID,
+  name: 'Shipline Logistics',
+  legalName: 'Shipline Logistics Co.',
+  address: 'King Fahd Road, Riyadh 12271',
+  city: 'Riyadh',
+  country: 'Saudi Arabia',
+  vatNumber: '310123456700003',
+  email: 'billing@shipline.example',
+  phone: '+966 11 000 0000',
+}

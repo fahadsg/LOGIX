@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { loadAll, persist, resetDemo, seedState } from './backend.js'
+import { loadAll, persist, resetDemo, seedState, diffStates } from './backend.js'
 import { timeline, buildInvoice } from './mock.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
@@ -26,6 +26,8 @@ export function DataProvider({ children }) {
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
   const dataRef = useRef(null)
+  const userRef = useRef(user)
+  useEffect(() => { userRef.current = user }, [user])
 
   useEffect(() => {
     if (!user) { setData(null); dataRef.current = null; return }
@@ -40,8 +42,14 @@ export function DataProvider({ children }) {
   // Apply a change locally right away, then save it. On failure, roll back and show the error.
   const commit = useCallback(async (fn) => {
     const prev = dataRef.current
-    const next = fn(prev)
+    let next = fn(prev)
     if (!next || next === prev) return false
+    // Activity log. In Supabase mode a database trigger stores the real entries; these show up immediately.
+    const at = new Date().toISOString()
+    const entries = diffStates(prev, next).map((e, i) => ({
+      id: `local-${Date.now()}-${i}`, at, actorId: userRef.current?.id, actorName: userRef.current?.fullName, ...e,
+    }))
+    if (entries.length) next = { ...next, auditLog: [...entries, ...(prev.auditLog || [])].slice(0, 300) }
     dataRef.current = next
     setData(next)
     setSaving(true)
@@ -72,6 +80,9 @@ export function DataProvider({ children }) {
       shipments,
       customers: mine(data.customers, 'id'),
       invoices: mine(data.invoices),
+      members: user?.role === 'admin' ? data.members : data.members.filter((m) => m.id === user?.id),
+      auditLog: user?.role === 'admin' ? data.auditLog : [],
+      organization: data.organizations[0] || {},
       saving,
       error,
       clearError: () => setError(null),
@@ -170,6 +181,29 @@ export function DataProvider({ children }) {
           return n && (n.baseFee !== r.baseFee || n.perKg !== r.perKg) ? { ...r, baseFee: n.baseFee, perKg: n.perKg } : r
         }),
       })),
+
+      saveOrganization: (fields) => commit((d) => ({
+        ...d, organizations: d.organizations.map((o, i) => (i === 0 ? { ...o, ...fields } : o)),
+      })),
+
+      // Keeps at least one admin, and an admin can't demote themselves.
+      setMemberRole: (memberId, role, customerId = null) => commit((d) => {
+        if (memberId === userRef.current?.id) return d
+        const members = d.members.map((m) => (m.id === memberId ? { ...m, role, customerId: role === 'customer' ? customerId : null } : m))
+        if (!members.some((m) => m.role === 'admin')) return d
+        return { ...d, members }
+      }),
+
+      createInvitation: ({ email, role, customerId }) => commit((d) => {
+        const e = email.trim().toLowerCase()
+        if (d.invitations.some((i) => i.email === e) || d.members.some((m) => m.email?.toLowerCase() === e)) return d
+        return { ...d, invitations: [...d.invitations, {
+          id: crypto.randomUUID(), email: e, role, customerId: role === 'customer' ? customerId : null,
+          createdAt: new Date().toISOString(),
+        }] }
+      }),
+
+      revokeInvitation: (id) => commit((d) => ({ ...d, invitations: d.invitations.filter((i) => i.id !== id) })),
 
       reset: isDemo
         ? () => { resetDemo(); const s = seedState(); dataRef.current = s; setData(s) }

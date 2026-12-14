@@ -9,8 +9,15 @@ export const currentLocale = () => LOCALES[current]
 
 // English text is the key; Arabic comes from ar.js (falls back to English if missing).
 // translate('Hello {name}', { name }) interpolates {placeholders}.
+// Display text for code-like keys in English.
+const en = {
+  'action:INSERT': 'created', 'action:UPDATE': 'updated', 'action:DELETE': 'deleted',
+  'entity:all': 'All types', 'entity:shipment': 'shipment', 'entity:vehicle': 'vehicle', 'entity:customer': 'customer',
+  'entity:invoice': 'invoice', 'entity:rate': 'rate', 'entity:member': 'a member', 'entity:invitation': 'an invitation', 'entity:company': 'company details',
+}
+
 export function translate(key, vars, lang = current) {
-  let s = (lang === 'ar' && ar[key]) || key
+  let s = (lang === 'ar' ? ar[key] : en[key]) || key
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m))
   return s
 }

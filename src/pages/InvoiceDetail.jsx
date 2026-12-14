@@ -10,7 +10,7 @@ import { useT } from '../i18n/index.jsx'
 export default function InvoiceDetail() {
   const { t } = useT()
   const { id } = useParams()
-  const { invoices, customers, shipments, markInvoicePaid } = useData()
+  const { invoices, customers, shipments, markInvoicePaid, organization: org } = useData()
   const { user } = useAuth()
   const inv = invoices.find((i) => i.id === id)
   if (!inv) return <p className="py-16 text-center text-slate-600">Invoice {id} was not found.</p>
@@ -37,8 +37,10 @@ export default function InvoiceDetail() {
       <article className="rounded-lg border border-slate-200 bg-white p-8 print:border-0 print:p-0">
         <header className="flex flex-wrap justify-between gap-6">
           <div>
-            <div className="text-lg font-semibold text-ink">{t("Shipline Logistics")}</div>
-            <div className="text-sm text-slate-500">{t("Riyadh, Saudi Arabia")}</div>
+            <div className="text-lg font-semibold text-ink"><bdi>{org.legalName || org.name}</bdi></div>
+            <div className="text-sm text-slate-500"><bdi>{org.address}</bdi></div>
+            <div className="text-sm text-slate-500">{[org.city && t(org.city), org.country && t(org.country)].filter(Boolean).join(t(", "))}</div>
+            {org.vatNumber && <div className="text-sm text-slate-500">{t("VAT number")}: <span className="tabular">{org.vatNumber}</span></div>}
           </div>
           <div className="text-end">
             <div className="text-2xl font-semibold text-ink">{t("Invoice")}</div>

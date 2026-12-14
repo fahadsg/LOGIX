@@ -10,7 +10,7 @@ const walk = (d) => readdirSync(d).flatMap((f) => {
 export function collectKeys(root = new URL('../src', import.meta.url).pathname) {
   const keys = new Set()
   for (const f of walk(root)) {
-    const s = readFileSync(f, 'utf8')
+    const s = readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, '') // ignore comments
     for (const m of s.matchAll(/\b(?:t|translate)\(\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1/g)) keys.add(m[2].replace(/\\(.)/g, '$1'))
     // t(cond ? 'a' : 'b') and t(x === 1 ? 'a' : 'b')
     for (const m of s.matchAll(/\bt\(([^()]*?\?\s*'[^']*'\s*:\s*'[^']*'(?:\s*:\s*'[^']*')*)/g))

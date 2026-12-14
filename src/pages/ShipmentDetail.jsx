@@ -61,14 +61,14 @@ export default function ShipmentDetail() {
         <div className="space-y-4 lg:col-span-2">
           {dispatch && <section className="rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="mb-4 text-sm font-semibold text-ink">{t("Dispatch")}</h2>
-            <label className="block text-xs text-slate-500">{t("Status")}</label>
-            <select className={`${select} mt-1`} value={s.status} onChange={(e) => setStatus(s.id, e.target.value)}>
+            <label htmlFor="dispatch-status" className="block text-xs text-slate-500">{t("Status")}</label>
+            <select id="dispatch-status" className={`${select} mt-1`} value={s.status} onChange={(e) => setStatus(s.id, e.target.value)}>
               {STATUSES.map((x) => <option key={x} value={x}>{t(x)}</option>)}
             </select>
             {s.mode === 'Road' && (
               <>
-                <label className="mt-4 block text-xs text-slate-500">{t("Assigned vehicle")}</label>
-                <select className={`${select} mt-1`} value={s.vehicleId || ''} onChange={(e) => assignVehicle(s.id, e.target.value)}>
+                <label htmlFor="dispatch-vehicle" className="mt-4 block text-xs text-slate-500">{t("Assigned vehicle")}</label>
+                <select id="dispatch-vehicle" className={`${select} mt-1`} value={s.vehicleId || ''} onChange={(e) => assignVehicle(s.id, e.target.value)}>
                   <option value="">{t("Not assigned")}</option>
                   {options.map((v) => <option key={v.id} value={v.id}>{v.id} · {t(v.type)} · {t(v.base)}</option>)}
                 </select>

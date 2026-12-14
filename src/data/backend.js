@@ -12,6 +12,39 @@ export const TABLES = {
   customers: { table: 'customers', pk: 'id' },
   invoices: { table: 'invoices', pk: 'id' },
   rateCard: { table: 'rate_cards', pk: 'mode' },
+  organizations: { table: 'organizations', pk: 'id' },
+  members: { table: 'profiles', pk: 'id' },
+  invitations: { table: 'invitations', pk: 'id' },
+  // Written by a database trigger in Supabase mode, never by the client.
+  auditLog: { table: 'audit_log', pk: 'id', readOnly: true, order: 'at', limit: 300 },
+}
+
+// Tables whose changes appear in the activity log (and their human labels).
+export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
+const SKIP_FIELDS = new Set(['events', 'orgId'])
+
+// Field-level differences between two states, one entry per changed record.
+export function diffStates(prev, next) {
+  const out = []
+  for (const [key, entity] of Object.entries(AUDITED)) {
+    if (!prev[key] || prev[key] === next[key]) continue
+    const pk = TABLES[key].pk
+    const before = new Map(prev[key].map((r) => [r[pk], r]))
+    for (const row of next[key]) {
+      const old = before.get(row[pk])
+      if (old === row) continue
+      if (!old) { out.push({ entity, entityId: String(row[pk]), action: 'INSERT', changes: null }); continue }
+      const changes = {}
+      for (const k of new Set([...Object.keys(old), ...Object.keys(row)])) {
+        if (SKIP_FIELDS.has(k)) continue
+        if (JSON.stringify(old[k]) !== JSON.stringify(row[k])) changes[k] = [old[k] ?? null, row[k] ?? null]
+      }
+      if (Object.keys(changes).length) out.push({ entity, entityId: String(row[pk]), action: 'UPDATE', changes })
+    }
+    const kept = new Set(next[key].map((r) => r[pk]))
+    for (const id of before.keys()) if (!kept.has(id)) out.push({ entity, entityId: String(id), action: 'DELETE', changes: null })
+  }
+  return out
 }
 
 const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
@@ -22,23 +55,28 @@ export const toRow = (o) => mapKeys(o, snake)
 export const fromRow = (o) => {
   const x = mapKeys(o, camel)
   for (const k of NUMERIC) if (x[k] != null) x[k] = Number(x[k]) // Postgres numeric arrives as string
+  if (x.changes && typeof x.changes === 'object') x.changes = mapKeys(x.changes, camel) // audit_log diffs
+  if (typeof x.id === 'number') x.id = String(x.id)
   return x
 }
 
-const LOCAL_KEY = 'logix:data:v3'
+export const LOCAL_KEY = 'logix:data:v4'
 
 export async function loadAll() {
   if (isDemo) {
     try {
       const raw = localStorage.getItem(LOCAL_KEY)
-      if (raw) return JSON.parse(raw)
+      if (raw) return { ...seedState(), ...JSON.parse(raw) }
     } catch { /* corrupt storage: fall through to seed */ }
     return seedState()
   }
   // Row Level Security decides what each user gets back (see supabase/schema.sql).
   const entries = await Promise.all(
-    Object.entries(TABLES).map(async ([key, { table }]) => {
-      const { data, error } = await supabase.from(table).select('*')
+    Object.entries(TABLES).map(async ([key, { table, order, limit }]) => {
+      let q = supabase.from(table).select('*')
+      if (order) q = q.order(order, { ascending: false })
+      if (limit) q = q.limit(limit)
+      const { data, error } = await q
       if (error) throw new Error(`${table}: ${error.message}`)
       return [key, data.map(fromRow)]
     }),
@@ -53,8 +91,8 @@ export async function persist(prev, next) {
     return
   }
   const ops = []
-  for (const [key, { table, pk }] of Object.entries(TABLES)) {
-    if (prev[key] === next[key]) continue
+  for (const [key, { table, pk, readOnly }] of Object.entries(TABLES)) {
+    if (readOnly || prev[key] === next[key]) continue
     const before = new Map(prev[key].map((r) => [r[pk], r]))
     for (const row of next[key]) {
       const old = before.get(row[pk])
@@ -65,6 +103,8 @@ export async function persist(prev, next) {
           : supabase.from(table).insert(toRow(row)),
       )
     }
+    const kept = new Set(next[key].map((r) => r[pk]))
+    for (const id of before.keys()) if (!kept.has(id)) ops.push(supabase.from(table).delete().eq(snake(pk), id))
   }
   const results = await Promise.all(ops)
   const err = results.find((r) => r.error)?.error

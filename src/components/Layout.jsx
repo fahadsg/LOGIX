@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Package, MapPin, Truck, Warehouse, Users, Receipt, Settings, Search, Menu, X, Bell, Map, LogOut, AlertCircle,
+  LayoutDashboard, Package, MapPin, Truck, Warehouse, Users, Receipt, Settings, Search, Menu, X, Map, LogOut, AlertCircle,
 } from 'lucide-react'
 import { useData } from '../data/store.jsx'
 import { useAuth, can, ROLES } from '../data/auth.jsx'
 import { isDemo } from '../lib/supabase.js'
 import LangToggle from './LangToggle.jsx'
+import NotificationBell from './NotificationBell.jsx'
 import { useT } from '../i18n/index.jsx'
 
 // perm: required permission (see auth.jsx); none = everyone signed in
@@ -77,13 +78,17 @@ function SaveError() {
 function Sidebar({ onNavigate }) {
   const { t } = useT()
   const { user } = useAuth()
+  const { organization } = useData()
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center gap-2 px-5">
         <div className="grid h-8 w-8 place-items-center rounded-lg bg-brand-600 text-white">
           <Package size={18} />
         </div>
-        <span className="text-[15px] font-semibold text-ink">{t("Shipline")}</span>
+        <span className="min-w-0">
+          <span className="block text-[15px] font-semibold leading-tight text-ink">{t("Shipline")}</span>
+          {organization.name && <span className="block truncate text-xs text-slate-500"><bdi>{organization.name}</bdi></span>}
+        </span>
       </div>
       <nav className="flex-1 space-y-0.5 px-3 py-2">
         {nav.filter((n) => !n.perm || can(user, n.perm)).map(({ to, label, customerLabel, icon: Icon, end }) => (
@@ -153,15 +158,14 @@ export default function Layout() {
           </form>
           <div className="ms-auto flex items-center gap-2">
             <LangToggle />
-            <button className="relative rounded-md p-2 text-slate-500 hover:bg-slate-100" aria-label={t("Notifications")}>
-              <Bell size={18} />
-              <span className="absolute end-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500" />
-            </button>
+            <NotificationBell />
             <UserMenu />
           </div>
         </header>
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <Outlet />
+          <Suspense fallback={<p className="text-sm text-slate-500">{t("Loading…")}</p>}>
+            <Outlet />
+          </Suspense>
         </main>
         <SaveError />
       </div>

@@ -1,0 +1,92 @@
+-- Row Level Security tests. Run after auth_stub.sql, schema.sql, seed.sql on plain Postgres:
+--   psql -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
+-- Any failed check raises an exception and stops the run.
+grant usage on schema public to authenticated;
+grant all on all tables in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+
+insert into auth.users values
+  ('00000000-0000-0000-0000-00000000000a', 'admin@demo.test', now()),
+  ('00000000-0000-0000-0000-00000000000d', 'disp@demo.test', now()),
+  ('00000000-0000-0000-0000-00000000000c', 'lina@demo.test', now()),
+  ('00000000-0000-0000-0000-0000000000b1', 'owner@rival.test', now()),
+  ('00000000-0000-0000-0000-0000000000e1', 'invited@demo.test', now()),
+  ('00000000-0000-0000-0000-0000000000e2', 'unconfirmed@demo.test', null);
+insert into profiles (id, org_id, email, full_name, role, customer_id) values
+  ('00000000-0000-0000-0000-00000000000a', '00000000-0000-4000-8000-000000000001', 'admin@demo.test', 'Admin', 'admin', null),
+  ('00000000-0000-0000-0000-00000000000d', '00000000-0000-4000-8000-000000000001', 'disp@demo.test', 'Disp', 'dispatcher', null),
+  ('00000000-0000-0000-0000-00000000000c', '00000000-0000-4000-8000-000000000001', 'lina@demo.test', 'Lina', 'customer', 'CUS-003');
+
+set role authenticated;
+
+create function pg_temp.as_user(uid text) returns void language sql as $$ select set_config('request.jwt.claim.sub', uid, false) $$;
+create function pg_temp.expect(ok boolean, what text) returns void language plpgsql as $$
+begin if not ok then raise exception 'FAILED: %', what; end if; raise notice 'ok: %', what; end $$;
+create function pg_temp.blocked(stmt text) returns boolean language plpgsql as $$
+declare n int;
+begin execute stmt; get diagnostics n = row_count; return n = 0;
+exception when insufficient_privilege or check_violation or others then return true; end $$;
+
+-- ── customer
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect((select count(*) from shipments where customer_id <> 'CUS-003') = 0, 'customer sees only own shipments');
+select pg_temp.expect((select count(*) from shipments) > 0, 'customer sees some shipments');
+select pg_temp.expect((select count(*) from vehicles) = 0, 'customer cannot see vehicles');
+select pg_temp.expect((select count(*) from invoices where customer_id <> 'CUS-003') = 0, 'customer sees only own invoices');
+select pg_temp.expect((select count(*) from customers) = 1, 'customer sees only own customer record');
+select pg_temp.expect((select count(*) from audit_log) = 0, 'customer cannot read activity log');
+insert into shipments (id, customer_id, customer, origin, destination, mode, weight_kg) values ('SHP-T1', 'CUS-003', 'Gulf Pharma', 'Riyadh', 'Jeddah', 'Road', 10);
+select pg_temp.expect((select org_id from shipments where id = 'SHP-T1') = '00000000-0000-4000-8000-000000000001', 'booking gets org_id from default');
+select pg_temp.expect(pg_temp.blocked($$insert into shipments (id, customer_id, customer, origin, destination, status, mode, weight_kg) values ('SHP-T2','CUS-003','x','Riyadh','Jeddah','Delivered','Road',1)$$), 'customer cannot insert non-pending');
+select pg_temp.expect(pg_temp.blocked($$insert into shipments (id, customer_id, customer, origin, destination, mode, weight_kg) values ('SHP-T3','CUS-001','x','Riyadh','Jeddah','Road',1)$$), 'customer cannot book for another customer');
+select pg_temp.expect(pg_temp.blocked($$update shipments set status = 'Delivered' where id = 'SHP-T1'$$), 'customer cannot change status');
+select pg_temp.expect(pg_temp.blocked($$update invoices set status = 'Paid'$$), 'customer cannot pay invoices');
+select pg_temp.expect(pg_temp.blocked($$update profiles set role = 'admin'$$), 'customer cannot promote self');
+
+-- ── dispatcher
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000d');
+select pg_temp.expect((select count(*) from vehicles) = 14, 'dispatcher sees fleet');
+select pg_temp.expect((select count(*) from invoices) = 0, 'dispatcher cannot see invoices');
+select pg_temp.expect(not pg_temp.blocked($$update vehicles set status = 'Available' where id = 'TRK-113'$$), 'dispatcher can update vehicles');
+select pg_temp.expect(pg_temp.blocked($$update customers set city = 'X'$$), 'dispatcher cannot edit customers');
+select pg_temp.expect(pg_temp.blocked($$update rate_cards set per_kg = 9$$), 'dispatcher cannot edit rates');
+
+-- ── admin
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
+select pg_temp.expect((select count(*) from invoices) = 7, 'admin sees invoices');
+select pg_temp.expect((select count(*) from profiles) = 3, 'admin sees team');
+select pg_temp.expect(pg_temp.blocked($$update profiles set role = 'dispatcher' where id = auth.uid()$$), 'admin cannot change own role');
+select pg_temp.expect(not pg_temp.blocked($$update profiles set role = 'admin' where email = 'disp@demo.test'$$), 'admin can change others role');
+update profiles set role = 'dispatcher' where email = 'disp@demo.test';
+update rate_cards set per_kg = 0.4 where mode = 'Road';
+select pg_temp.expect((select count(*) from audit_log where entity = 'rate' and changes ? 'per_kg') = 1, 'trigger logged rate change with diff');
+select pg_temp.expect((select actor_name from audit_log where entity = 'rate' limit 1) = 'Admin', 'trigger recorded actor');
+select pg_temp.expect((select count(*) from audit_log where entity = 'vehicle' and entity_id = 'TRK-113') = 1, 'dispatcher vehicle change was logged');
+insert into invitations (email, role) values ('invited@demo.test', 'dispatcher'), ('unconfirmed@demo.test', 'admin');
+
+-- ── invitations
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e2');
+select pg_temp.expect(accept_invitation() is null, 'unconfirmed email cannot accept an invitation');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1');
+select pg_temp.expect((accept_invitation()).role = 'dispatcher', 'invited user joins with invited role');
+select pg_temp.expect((select count(*) from vehicles) = 14, 'invited dispatcher sees fleet');
+
+-- ── another company
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+select pg_temp.expect(accept_invitation() is null, 'no invitation for rival');
+select create_organization('Rival Freight', 'Rival Owner');
+select pg_temp.expect((select count(*) from shipments) = 0, 'new org sees no other org shipments');
+select pg_temp.expect((select count(*) from customers) = 0, 'new org sees no other org customers');
+select pg_temp.expect((select count(*) from organizations) = 1 and (select name from organizations) = 'Rival Freight', 'new org sees only itself');
+select pg_temp.expect((select count(*) from rate_cards) = 3, 'new org gets default rates');
+insert into customers (id, name) values ('CUS-001', 'Rival Customer');
+select pg_temp.expect((select count(*) from customers) = 1, 'same id CUS-001 allowed in another org');
+select pg_temp.expect(pg_temp.blocked($$update shipments set status = 'Delivered' where id = 'SHP-10240'$$), 'cannot touch other org shipments');
+select pg_temp.expect(pg_temp.blocked($$insert into shipments (org_id, id, customer_id, customer, origin, destination, mode, weight_kg) values ('00000000-0000-4000-8000-000000000001','SHP-X','CUS-001','x','a','b','Road',1)$$), 'cannot insert into other org');
+select pg_temp.expect((select count(*) from audit_log) >= 1 and (select count(*) from audit_log where org_id <> my_org()) = 0, 'activity log is per org');
+do $$ begin perform create_organization('Second', 'Again'); raise exception 'FAILED: second org allowed'; exception when raise_exception then if sqlerrm like 'FAILED%' then raise; end if; raise notice 'ok: cannot create a second workspace'; end $$;
+
+-- ── anonymous
+select pg_temp.as_user('');
+select pg_temp.expect((select count(*) from shipments) = 0 and (select count(*) from organizations) = 0, 'anonymous sees nothing');
+\echo ALL RLS TESTS PASSED

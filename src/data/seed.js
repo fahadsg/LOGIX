@@ -1,6 +1,13 @@
 import {
-  seedShipments, seedVehicles, seedDrivers, seedWarehouses, seedCustomers, seedInvoices, seedRateCard,
+  seedShipments, seedVehicles, seedDrivers, seedWarehouses, seedCustomers, seedInvoices, seedRateCard, seedOrganization,
 } from './mock.js'
+
+// Demo-mode team. In Supabase these are rows in public.profiles.
+export const seedMembers = [
+  { id: 'demo-admin', email: 'admin@logix.demo', fullName: 'Operations Admin', role: 'admin', customerId: null },
+  { id: 'demo-dispatch', email: 'dispatch@logix.demo', fullName: 'Lead Dispatcher', role: 'dispatcher', customerId: null },
+  { id: 'demo-customer', email: 'customer@logix.demo', fullName: 'Dr. Lina Karam (Gulf Pharma)', role: 'customer', customerId: 'CUS-003' },
+]
 
 export function seedState() {
   // Put the first moving road shipments on trucks so the fleet isn't empty.
@@ -17,5 +24,6 @@ export function seedState() {
   return {
     shipments, vehicles, drivers: seedDrivers, warehouses: seedWarehouses,
     customers: seedCustomers, invoices: seedInvoices, rateCard: seedRateCard,
+    organizations: [seedOrganization], members: seedMembers, invitations: [], auditLog: [],
   }
 }

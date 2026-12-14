@@ -27,8 +27,19 @@
 - Customers module: list, detail (shipments, invoices, balance), create / edit
 - Billing: rate card, invoice generation from delivered shipments, paid / unpaid / overdue, printable invoice (Print → PDF)
 
-## Phase 4 — SaaS & polish
-- Multi-tenant workspaces, settings, team invites
-- Arabic / English with full RTL support
-- Notifications (email / in-app), audit log
-- Code-splitting, tests, CI on GitHub Actions
+## Phase 4 — SaaS & polish ✅
+- **Arabic / English** with full RTL: translated UI, statuses, cities, dates; mirrored layout; Arabic font
+- **Multi-tenant**: every table keyed by `org_id`; RLS isolates companies; same IDs allowed in different companies
+- **Self-service sign-up**: new user creates a company and becomes its admin; invited users join automatically (confirmed email only)
+- **Settings**: company profile (used on invoices), team roles, invitations, activity log
+- **Activity log**: database trigger records who changed what (field-level diffs); admins only
+- **Notifications**: delays, overdue invoices, vehicles needing a truck or service, warehouses near capacity — per role
+- **Quality**: unit tests (Vitest), browser tests (Playwright), 37 database permission tests, GitHub Actions CI
+- **Performance**: route-level code splitting (main bundle 742 kB → 320 kB)
+
+## Not built yet (ideas for next phases)
+- Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)
+- Real GPS positions on the live map (driver app or telematics integration)
+- Online payment of invoices (e.g. Stripe, Moyasar, HyperPay)
+- ZATCA-compliant e-invoices (QR code, XML) for Saudi Arabia
+- Editing / deleting fleet, drivers and warehouses from the UI (currently seed data + updates)

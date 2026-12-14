@@ -12,5 +12,7 @@
 
 html, body, #root { height: 100%; }
 body { @apply bg-slate-50 text-slate-800 antialiased; }
+/* Typed values (names, emails, addresses) take their own direction inside RTL pages. */
+input:not([type=number]), textarea { unicode-bidi: plaintext; }
 :lang(ar) body { font-family: "IBM Plex Sans Arabic", var(--font-sans); }
 .tabular { font-variant-numeric: tabular-nums; }

@@ -1,50 +1,109 @@
--- Shipline schema + Row Level Security.
--- Run in Supabase: SQL Editor → New query → paste → Run. Then run seed.sql.
+-- Shipline schema: multi-tenant (one organization per company), Row Level Security,
+-- activity log trigger, and sign-up functions.
+-- Run in Supabase: SQL Editor → New query → paste → Run. Then (optional) run seed.sql.
+-- Fresh project only. To start over:  drop schema public cascade; create schema public;
+--   grant usage on schema public to anon, authenticated, service_role;
+--   grant all on schema public to postgres, service_role;
 
-create table if not exists customers (
-  id text primary key,
-  name text not null unique,
+-- ───────────────────────── tenants & people
+create table organizations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  legal_name text,
+  address text,
+  city text,
+  country text,
+  vat_number text,
+  email text,
+  phone text,
+  created_at timestamptz not null default now()
+);
+
+create table profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  org_id uuid not null references organizations(id) on delete cascade,
+  email text,
+  full_name text not null,
+  role text not null check (role in ('admin', 'dispatcher', 'customer')),
+  customer_id text,
+  check (role <> 'customer' or customer_id is not null)
+);
+create index profiles_org_idx on profiles(org_id);
+
+-- Helpers used by every policy. security definer: they read profiles without RLS recursion.
+create function public.my_org() returns uuid
+  language sql stable security definer set search_path = public
+  as $$ select org_id from profiles where id = auth.uid() $$;
+create function public.my_role() returns text
+  language sql stable security definer set search_path = public
+  as $$ select role from profiles where id = auth.uid() $$;
+create function public.my_customer() returns text
+  language sql stable security definer set search_path = public
+  as $$ select customer_id from profiles where id = auth.uid() $$;
+create function public.is_staff() returns boolean
+  language sql stable security definer set search_path = public
+  as $$ select coalesce(my_role() in ('admin', 'dispatcher'), false) $$;
+create function public.is_admin() returns boolean
+  language sql stable security definer set search_path = public
+  as $$ select coalesce(my_role() = 'admin', false) $$;
+
+-- ───────────────────────── business tables (all keyed by org_id + id)
+create table customers (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  name text not null,
   contact_name text,
   email text,
   phone text,
   city text,
   payment_terms_days int not null default 30 check (payment_terms_days >= 0),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  primary key (org_id, id),
+  unique (org_id, name)
 );
+alter table profiles add foreign key (org_id, customer_id) references customers(org_id, id);
 
-create table if not exists drivers (
-  id text primary key,
+create table drivers (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
   name text not null,
   phone text,
   license text,
-  rating numeric
+  rating numeric,
+  primary key (org_id, id)
 );
 
-create table if not exists vehicles (
-  id text primary key,
+create table vehicles (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
   plate text not null,
   type text not null,
   capacity_kg int not null,
   base text,
-  driver_id text references drivers(id) on delete set null,
+  driver_id text,
   status text not null default 'Available' check (status in ('Available', 'On trip', 'Maintenance')),
   odometer_km int not null default 0,
-  next_service_km int not null default 0
+  next_service_km int not null default 0,
+  primary key (org_id, id),
+  foreign key (org_id, driver_id) references drivers(org_id, id) on delete set null (driver_id)
 );
 
-create table if not exists warehouses (
-  id text primary key,
+create table warehouses (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
   name text not null,
   city text not null,
   capacity_pallets int not null,
   used_pallets int not null default 0,
   docks int not null default 0,
-  manager text
+  manager text,
+  primary key (org_id, id)
 );
 
-create table if not exists shipments (
-  id text primary key,
-  customer_id text not null references customers(id),
+create table shipments (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  customer_id text not null,
   customer text not null,              -- denormalized display name
   origin text not null,
   destination text not null,
@@ -57,14 +116,18 @@ create table if not exists shipments (
   value_usd numeric not null default 0,
   created_at timestamptz not null default now(),
   eta timestamptz,
-  vehicle_id text references vehicles(id) on delete set null,
-  events jsonb not null default '[]'
+  vehicle_id text,
+  events jsonb not null default '[]',
+  primary key (org_id, id),
+  foreign key (org_id, customer_id) references customers(org_id, id),
+  foreign key (org_id, vehicle_id) references vehicles(org_id, id) on delete set null (vehicle_id)
 );
-create index if not exists shipments_customer_idx on shipments(customer_id);
+create index shipments_customer_idx on shipments(org_id, customer_id);
 
-create table if not exists invoices (
-  id text primary key,
-  customer_id text not null references customers(id),
+create table invoices (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  customer_id text not null,
   shipment_ids text[] not null,
   line_amounts jsonb not null default '{}',
   issued_at timestamptz not null default now(),
@@ -73,98 +136,163 @@ create table if not exists invoices (
   paid_at timestamptz,
   subtotal numeric not null,
   vat numeric not null,
-  total numeric not null
+  total numeric not null,
+  primary key (org_id, id),
+  foreign key (org_id, customer_id) references customers(org_id, id)
 );
-create index if not exists invoices_customer_idx on invoices(customer_id);
+create index invoices_customer_idx on invoices(org_id, customer_id);
 
-create table if not exists rate_cards (
-  mode text primary key check (mode in ('Road', 'Air', 'Sea')),
+create table rate_cards (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  mode text not null check (mode in ('Road', 'Air', 'Sea')),
   base_fee numeric not null check (base_fee >= 0),
-  per_kg numeric not null check (per_kg >= 0)
+  per_kg numeric not null check (per_kg >= 0),
+  primary key (org_id, mode)
 );
 
--- One row per login. role decides access; customer users are tied to one customer.
-create table if not exists profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
-  full_name text not null,
+create table invitations (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  email text not null check (email = lower(email)),
   role text not null check (role in ('admin', 'dispatcher', 'customer')),
-  customer_id text references customers(id),
-  check (role <> 'customer' or customer_id is not null)
+  customer_id text,
+  created_at timestamptz not null default now(),
+  unique (org_id, email),
+  check (role <> 'customer' or customer_id is not null),
+  foreign key (org_id, customer_id) references customers(org_id, id) on delete cascade
 );
 
--- Helpers (security definer so policies can read profiles without recursion)
-create or replace function public.my_role() returns text
-  language sql stable security definer set search_path = public
-  as $$ select role from profiles where id = auth.uid() $$;
-create or replace function public.my_customer() returns text
-  language sql stable security definer set search_path = public
-  as $$ select customer_id from profiles where id = auth.uid() $$;
-create or replace function public.is_staff() returns boolean
-  language sql stable security definer set search_path = public
-  as $$ select coalesce(my_role() in ('admin', 'dispatcher'), false) $$;
-create or replace function public.is_admin() returns boolean
-  language sql stable security definer set search_path = public
-  as $$ select coalesce(my_role() = 'admin', false) $$;
+create table audit_log (
+  id bigint generated always as identity primary key,
+  org_id uuid not null references organizations(id) on delete cascade,
+  at timestamptz not null default now(),
+  actor_id uuid,
+  actor_name text,
+  entity text not null,
+  entity_id text,
+  action text not null,
+  changes jsonb
+);
+create index audit_log_org_at_idx on audit_log(org_id, at desc);
 
-alter table customers  enable row level security;
-alter table drivers    enable row level security;
-alter table vehicles   enable row level security;
-alter table warehouses enable row level security;
-alter table shipments  enable row level security;
-alter table invoices   enable row level security;
-alter table rate_cards enable row level security;
-alter table profiles   enable row level security;
+-- ───────────────────────── activity log trigger
+create function public.log_change() returns trigger
+  language plpgsql security definer set search_path = public as $$
+declare
+  n jsonb := case when tg_op = 'DELETE' then null else to_jsonb(new) end;
+  o jsonb := case when tg_op = 'INSERT' then null else to_jsonb(old) end;
+  r jsonb := coalesce(n, o);
+  diff jsonb;
+begin
+  if tg_op = 'UPDATE' then
+    select jsonb_object_agg(k, jsonb_build_array(o -> k, n -> k)) into diff
+      from jsonb_object_keys(n) k
+      where k not in ('events', 'org_id') and (o -> k) is distinct from (n -> k);
+    if diff is null then return null; end if;
+  end if;
+  insert into audit_log (org_id, actor_id, actor_name, entity, entity_id, action, changes)
+  values (
+    coalesce((r ->> 'org_id')::uuid, (r ->> 'id')::uuid),
+    auth.uid(),
+    (select full_name from profiles where id = auth.uid()),
+    case tg_table_name when 'shipments' then 'shipment' when 'vehicles' then 'vehicle' when 'customers' then 'customer'
+      when 'invoices' then 'invoice' when 'rate_cards' then 'rate' when 'profiles' then 'member'
+      when 'organizations' then 'company' when 'invitations' then 'invitation' else tg_table_name end,
+    coalesce(r ->> 'id', r ->> 'mode'),
+    tg_op,
+    diff
+  );
+  return null;
+end $$;
 
--- profiles
-drop policy if exists "read own profile" on profiles;
-create policy "read own profile" on profiles for select using (id = auth.uid() or is_admin());
-drop policy if exists "admin manages profiles" on profiles;
-create policy "admin manages profiles" on profiles for all using (is_admin()) with check (is_admin());
+do $$ declare t text; begin
+  foreach t in array array['shipments', 'vehicles', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
+    execute format('create trigger %I after insert or update or delete on %I for each row execute function log_change()', t || '_audit', t);
+  end loop;
+end $$;
 
--- customers: staff see all, a customer sees itself; admin edits
-drop policy if exists "customers read" on customers;
-create policy "customers read" on customers for select using (is_staff() or id = my_customer());
-drop policy if exists "customers write" on customers;
-create policy "customers write" on customers for all using (is_admin()) with check (is_admin());
+-- ───────────────────────── sign-up: create a company, or join by invitation
+create function public.create_organization(org_name text, full_name text) returns uuid
+  language plpgsql security definer set search_path = public as $$
+declare oid uuid;
+begin
+  if auth.uid() is null then raise exception 'Not signed in'; end if;
+  if exists (select 1 from profiles where id = auth.uid()) then raise exception 'You already belong to a workspace'; end if;
+  if coalesce(trim(org_name), '') = '' or coalesce(trim(full_name), '') = '' then raise exception 'Company and name are required'; end if;
+  insert into organizations (name) values (trim(org_name)) returning id into oid;
+  insert into profiles (id, org_id, email, full_name, role)
+    values (auth.uid(), oid, (select email from auth.users where id = auth.uid()), trim(full_name), 'admin');
+  insert into rate_cards (org_id, mode, base_fee, per_kg) values (oid, 'Road', 45, 0.35), (oid, 'Air', 120, 2.6), (oid, 'Sea', 300, 0.12);
+  return oid;
+end $$;
 
--- fleet & warehouses: staff only; dispatchers may update vehicles (assignments, maintenance)
-drop policy if exists "drivers read" on drivers;
-create policy "drivers read" on drivers for select using (is_staff());
-drop policy if exists "drivers write" on drivers;
-create policy "drivers write" on drivers for all using (is_admin()) with check (is_admin());
-drop policy if exists "vehicles read" on vehicles;
-create policy "vehicles read" on vehicles for select using (is_staff());
-drop policy if exists "vehicles update" on vehicles;
-create policy "vehicles update" on vehicles for update using (is_staff()) with check (is_staff());
-drop policy if exists "vehicles admin" on vehicles;
-create policy "vehicles admin" on vehicles for insert with check (is_admin());
-drop policy if exists "warehouses read" on warehouses;
-create policy "warehouses read" on warehouses for select using (is_staff());
-drop policy if exists "warehouses write" on warehouses;
-create policy "warehouses write" on warehouses for all using (is_admin()) with check (is_admin());
+-- Only for a confirmed email, so nobody can claim an invite by signing up with someone else's address.
+create function public.accept_invitation() returns profiles
+  language plpgsql security definer set search_path = public as $$
+declare inv invitations; p profiles; em text;
+begin
+  select email into em from auth.users where id = auth.uid() and email_confirmed_at is not null;
+  if em is null or exists (select 1 from profiles where id = auth.uid()) then return null; end if;
+  select * into inv from invitations where email = lower(em) order by created_at limit 1;
+  if not found then return null; end if;
+  insert into profiles (id, org_id, email, full_name, role, customer_id)
+    values (auth.uid(), inv.org_id, lower(em), split_part(em, '@', 1), inv.role, inv.customer_id)
+    returning * into p;
+  delete from invitations where id = inv.id;
+  return p;
+end $$;
 
--- shipments: staff full access; customers see their own, may book (Pending, no vehicle)
--- and edit only while still Pending
-drop policy if exists "shipments read" on shipments;
-create policy "shipments read" on shipments for select using (is_staff() or customer_id = my_customer());
-drop policy if exists "shipments staff write" on shipments;
-create policy "shipments staff write" on shipments for all using (is_staff()) with check (is_staff());
-drop policy if exists "shipments customer book" on shipments;
+revoke execute on function public.log_change() from public;
+grant execute on function public.create_organization(text, text), public.accept_invitation() to authenticated;
+
+-- ───────────────────────── Row Level Security: everything is scoped to the caller's organization
+alter table organizations enable row level security;
+alter table profiles      enable row level security;
+alter table customers     enable row level security;
+alter table drivers       enable row level security;
+alter table vehicles      enable row level security;
+alter table warehouses    enable row level security;
+alter table shipments     enable row level security;
+alter table invoices      enable row level security;
+alter table rate_cards    enable row level security;
+alter table invitations   enable row level security;
+alter table audit_log     enable row level security;
+
+create policy "org read" on organizations for select using (id = my_org());
+create policy "org admin update" on organizations for update using (id = my_org() and is_admin()) with check (id = my_org());
+
+-- Members: you see yourself; admins see and manage their org (but not their own role).
+create policy "profiles read" on profiles for select using (id = auth.uid() or (org_id = my_org() and is_admin()));
+create policy "profiles admin update" on profiles for update
+  using (org_id = my_org() and is_admin() and id <> auth.uid())
+  with check (org_id = my_org());
+
+create policy "customers read" on customers for select using (org_id = my_org() and (is_staff() or id = my_customer()));
+create policy "customers admin" on customers for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
+
+create policy "drivers read" on drivers for select using (org_id = my_org() and is_staff());
+create policy "drivers admin" on drivers for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
+create policy "vehicles read" on vehicles for select using (org_id = my_org() and is_staff());
+create policy "vehicles staff update" on vehicles for update using (org_id = my_org() and is_staff()) with check (org_id = my_org());
+create policy "vehicles admin insert" on vehicles for insert with check (org_id = my_org() and is_admin());
+create policy "warehouses read" on warehouses for select using (org_id = my_org() and is_staff());
+create policy "warehouses admin" on warehouses for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
+
+-- Shipments: staff full access; customers see their own, book (Pending, no vehicle), edit while Pending.
+create policy "shipments read" on shipments for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
+create policy "shipments staff" on shipments for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 create policy "shipments customer book" on shipments for insert
-  with check (customer_id = my_customer() and status = 'Pending' and vehicle_id is null);
-drop policy if exists "shipments customer edit" on shipments;
+  with check (org_id = my_org() and customer_id = my_customer() and status = 'Pending' and vehicle_id is null);
 create policy "shipments customer edit" on shipments for update
-  using (customer_id = my_customer() and status = 'Pending')
-  with check (customer_id = my_customer() and status = 'Pending' and vehicle_id is null);
+  using (org_id = my_org() and customer_id = my_customer() and status = 'Pending')
+  with check (org_id = my_org() and customer_id = my_customer() and status = 'Pending' and vehicle_id is null);
 
--- invoices: admin manages; customers read their own
-drop policy if exists "invoices read" on invoices;
-create policy "invoices read" on invoices for select using (is_admin() or customer_id = my_customer());
-drop policy if exists "invoices write" on invoices;
-create policy "invoices write" on invoices for all using (is_admin()) with check (is_admin());
+create policy "invoices read" on invoices for select using (org_id = my_org() and (is_admin() or customer_id = my_customer()));
+create policy "invoices admin" on invoices for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
 
--- rate card: everyone signed in reads (customers see prices), admin edits
-drop policy if exists "rates read" on rate_cards;
-create policy "rates read" on rate_cards for select using (auth.uid() is not null);
-drop policy if exists "rates write" on rate_cards;
-create policy "rates write" on rate_cards for all using (is_admin()) with check (is_admin());
+create policy "rates read" on rate_cards for select using (org_id = my_org());
+create policy "rates admin" on rate_cards for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
+
+create policy "invitations admin" on invitations for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
+
+create policy "audit admin read" on audit_log for select using (org_id = my_org() and is_admin());

@@ -1,0 +1,33 @@
+import { isOverdue } from './mock.js'
+import { can } from './auth.jsx'
+
+// Derived from current data, so they're always in sync. "Read" state is kept per browser.
+export function buildNotifications(data, user) {
+  if (!data || !user) return []
+  const out = []
+  const staff = can(user, 'shipments:dispatch')
+  for (const s of data.shipments) {
+    if (s.status === 'Delayed') out.push({ key: `delay:${s.id}`, tone: 'bad', text: ['{id} is delayed', { id: s.id }], to: `/shipments/${s.id}` })
+    if (!staff && s.status === 'Out for delivery') out.push({ key: `ofd:${s.id}`, tone: 'info', text: ['{id} is out for delivery', { id: s.id }], to: `/shipments/${s.id}` })
+    if (staff && s.status === 'Pending' && s.mode === 'Road' && !s.vehicleId)
+      out.push({ key: `assign:${s.id}`, tone: 'info', text: ['{id} needs a vehicle', { id: s.id }], to: `/shipments/${s.id}` })
+  }
+  if (can(user, 'billing')) {
+    for (const i of data.invoices) {
+      if (isOverdue(i)) out.push({ key: `overdue:${i.id}`, tone: 'bad', text: ['Invoice {id} is overdue', { id: i.id }], to: `/billing/${i.id}` })
+      else if (user.role === 'customer' && i.status === 'Unpaid') out.push({ key: `unpaid:${i.id}`, tone: 'info', text: ['Invoice {id} is awaiting payment', { id: i.id }], to: `/billing/${i.id}` })
+    }
+  }
+  if (can(user, 'fleet')) {
+    for (const v of data.vehicles)
+      if (v.status !== 'Maintenance' && v.nextServiceKm - v.odometerKm < 3000)
+        out.push({ key: `service:${v.id}:${v.nextServiceKm}`, tone: 'warn', text: ['{id} is due for service', { id: v.id }], to: '/fleet' })
+  }
+  if (can(user, 'warehouses')) {
+    for (const w of data.warehouses)
+      if (w.usedPallets / w.capacityPallets >= 0.9)
+        out.push({ key: `full:${w.id}`, tone: 'warn', text: ['{name} is over 90% full', { name: w.name }], to: '/warehouses' })
+  }
+  const rank = { bad: 0, warn: 1, info: 2 }
+  return out.sort((a, b) => rank[a.tone] - rank[b.tone])
+}

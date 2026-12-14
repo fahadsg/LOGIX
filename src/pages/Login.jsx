@@ -8,7 +8,9 @@ import { useT } from '../i18n/index.jsx'
 
 export default function Login() {
   const { t } = useT()
-  const { user, signIn } = useAuth()
+  const { user, signIn, signUp } = useAuth()
+  const [mode, setMode] = useState('signin')
+  const [info, setInfo] = useState('')
   const location = useLocation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -20,7 +22,13 @@ export default function Login() {
   const go = async (e, mail = email) => {
     e?.preventDefault()
     setBusy(true); setError('')
-    try { await signIn(mail, password) } catch (err) { setError(err.message) } finally { setBusy(false) }
+    try {
+      if (mode === 'signup') {
+        if (password.length < 8) throw new Error(t('Use at least 8 characters for the password'))
+        const started = await signUp(mail, password)
+        if (!started) { setInfo(t('Check your email to confirm your account, then sign in.')); setMode('signin') }
+      } else await signIn(mail, password)
+    } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
 
   const input = 'mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100'
@@ -33,7 +41,7 @@ export default function Login() {
           <div className="grid h-9 w-9 place-items-center rounded-lg bg-brand-600 text-white"><Package size={20} /></div>
           <span className="text-lg font-semibold text-ink">{t("Shipline")}</span>
         </div>
-        <h1 className="text-xl font-semibold text-ink">{t("Sign in")}</h1>
+        <h1 className="text-xl font-semibold text-ink">{t(mode === 'signup' ? 'Create your account' : 'Sign in')}</h1>
         <p className="mt-1 text-sm text-slate-500">{t("Logistics portal for operations teams and customers.")}</p>
 
         <form onSubmit={go} className="mt-6 space-y-4">
@@ -41,13 +49,22 @@ export default function Login() {
             <input type="email" autoComplete="email" required className={input} value={email} onChange={(e) => setEmail(e.target.value)} />
           </label>
           <label className="block text-sm font-medium text-slate-700">{t("Password")}
-            <input type="password" autoComplete="current-password" required={!isDemo} className={input} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required={!isDemo} className={input} value={password} onChange={(e) => setPassword(e.target.value)} />
           </label>
           {error && <p className="text-sm text-rose-700">{error}</p>}
+          {info && <p className="text-sm text-emerald-700">{info}</p>}
           <button disabled={busy} className="w-full rounded-md bg-brand-600 py-2.5 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60">
-            {t(busy ? 'Signing in…' : 'Sign in')}
+            {t(busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in')}
           </button>
         </form>
+        {!isDemo && (
+          <p className="mt-4 text-center text-sm text-slate-500">
+            {t(mode === 'signup' ? 'Already have an account?' : 'New to Shipline?')}{' '}
+            <button onClick={() => { setMode(mode === 'signup' ? 'signin' : 'signup'); setError(''); setInfo('') }} className="font-medium text-brand-700 hover:underline">
+              {t(mode === 'signup' ? 'Sign in' : 'Create an account')}
+            </button>
+          </p>
+        )}
 
         {isDemo && (
           <div className="mt-8 rounded-lg border border-slate-200 bg-white p-4">

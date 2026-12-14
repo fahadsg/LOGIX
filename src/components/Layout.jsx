@@ -1,19 +1,31 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Package, MapPin, Truck, Warehouse, Users, Receipt, Settings, Search, Menu, X, Bell,
+  LayoutDashboard, Package, MapPin, Truck, Warehouse, Users, Receipt, Settings, Search, Menu, X, Bell, Map,
 } from 'lucide-react'
+import { useData } from '../data/store.jsx'
 
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/shipments', label: 'Shipments', icon: Package },
   { to: '/tracking', label: 'Tracking', icon: MapPin },
+  { to: '/map', label: 'Live map', icon: Map },
   { to: '/fleet', label: 'Fleet', icon: Truck },
   { to: '/warehouses', label: 'Warehouses', icon: Warehouse },
   { to: '/customers', label: 'Customers', icon: Users },
   { to: '/billing', label: 'Billing', icon: Receipt },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
+
+function DemoFooter() {
+  const { reset } = useData()
+  return (
+    <div className="border-t border-slate-200 p-4 text-xs text-slate-500">
+      Demo workspace · data saved in this browser
+      <button onClick={() => confirm('Reset all demo data?') && reset()} className="mt-1 block text-brand-700 hover:underline">Reset demo data</button>
+    </div>
+  )
+}
 
 function Sidebar({ onNavigate }) {
   return (
@@ -42,7 +54,7 @@ function Sidebar({ onNavigate }) {
           </NavLink>
         ))}
       </nav>
-      <div className="border-t border-slate-200 p-4 text-xs text-slate-500">Demo workspace · mock data</div>
+      <DemoFooter />
     </div>
   )
 }

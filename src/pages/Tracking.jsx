@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { getShipment, fmtDate } from '../data/mock.js'
+import { fmtDate } from '../data/mock.js'
+import { useData } from '../data/store.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import Timeline from '../components/Timeline.jsx'
 
 export default function Tracking() {
+  const { getShipment } = useData()
   const [params, setParams] = useSearchParams()
   const id = params.get('id') || ''
   const [input, setInput] = useState(id)

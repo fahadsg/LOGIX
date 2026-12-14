@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts'
-import { shipments, weeklyVolume, STATUSES, fmtDate } from '../data/mock.js'
+import { weeklyVolume, STATUSES, fmtDate } from '../data/mock.js'
+import { useData } from '../data/store.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 
 function Stat({ label, value, note, tone = 'text-slate-500' }) {
@@ -14,6 +15,7 @@ function Stat({ label, value, note, tone = 'text-slate-500' }) {
 }
 
 export default function Dashboard() {
+  const { shipments } = useData()
   const count = (s) => shipments.filter((x) => x.status === s).length
   const active = shipments.filter((x) => !['Delivered', 'Pending'].includes(x.status)).length
   const delivered = count('Delivered')

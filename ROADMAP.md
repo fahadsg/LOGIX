@@ -10,11 +10,13 @@
 - Deterministic mock data layer (`src/data/mock.js`)
 - `vercel.json` SPA rewrites for Vercel
 
-## Phase 2 — Operations
-- Create / edit shipment form with validation
-- Fleet: vehicles, drivers, availability, assignment to shipments
-- Warehouses: locations, capacity, inbound / outbound
-- Live map view of shipments in transit
+## Phase 2 — Operations ✅
+- Shared data store persisted in localStorage (`src/data/store.jsx`), with a "Reset demo data" link
+- Create / edit shipment form with validation (`/shipments/new`, `/shipments/:id/edit`)
+- Dispatch panel on shipment detail: change status, assign a truck (busy and in-maintenance trucks are excluded)
+- Fleet: vehicles and drivers, assign drivers, maintenance toggle, service-due warnings
+- Warehouses: capacity utilization, inbound / outbound shipments per site
+- Live map (Leaflet + OpenStreetMap): shipments on the move and warehouses; lazy-loaded
 
 ## Phase 3 — Backend & business
 - Real backend (Supabase or Node API) replacing the mock data layer

@@ -1,11 +1,15 @@
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
-import { getShipment, fmtDate } from '../data/mock.js'
+import { ArrowLeft, Pencil, Truck } from 'lucide-react'
+import { fmtDate, STATUSES } from '../data/mock.js'
+import { useData } from '../data/store.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import Timeline from '../components/Timeline.jsx'
 
+const select = 'w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100'
+
 export default function ShipmentDetail() {
   const { id } = useParams()
+  const { getShipment, vehicles, drivers, setStatus, assignVehicle, isVehicleFree } = useData()
   const s = getShipment(id)
 
   if (!s) {
@@ -17,9 +21,13 @@ export default function ShipmentDetail() {
     )
   }
 
+  const vehicle = vehicles.find((v) => v.id === s.vehicleId)
+  const driver = vehicle && drivers.find((d) => d.id === vehicle.driverId)
+  const options = vehicles.filter((v) => v.id === s.vehicleId || (v.status !== 'Maintenance' && isVehicleFree(v.id, s.id)))
+
   const fields = [
     ['Customer', s.customer], ['Carrier', s.carrier], ['Mode', s.mode],
-    ['Pieces', s.pieces], ['Weight', `${s.weightKg.toLocaleString()} kg`], ['Declared value', `$${s.valueUsd.toLocaleString()}`],
+    ['Pieces', s.pieces], ['Weight', `${Number(s.weightKg).toLocaleString()} kg`], ['Declared value', `$${Number(s.valueUsd).toLocaleString()}`],
     ['Created', fmtDate(s.createdAt)], ['ETA', fmtDate(s.eta)],
   ]
 
@@ -31,6 +39,9 @@ export default function ShipmentDetail() {
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold text-ink">{s.id}</h1>
         <StatusBadge status={s.status} />
+        <Link to={`/shipments/${s.id}/edit`} className="ml-auto inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          <Pencil size={14} /> Edit
+        </Link>
       </div>
       <p className="-mt-3 text-sm text-slate-500">{s.origin} → {s.destination}</p>
 
@@ -39,17 +50,46 @@ export default function ShipmentDetail() {
           <h2 className="mb-5 text-sm font-semibold text-ink">Tracking history</h2>
           <Timeline events={s.events} delayed={s.status === 'Delayed'} />
         </section>
-        <section className="rounded-lg border border-slate-200 bg-white p-5 lg:col-span-2">
-          <h2 className="mb-4 text-sm font-semibold text-ink">Details</h2>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm">
-            {fields.map(([k, v]) => (
-              <div key={k}>
-                <dt className="text-xs text-slate-500">{k}</dt>
-                <dd className="tabular mt-0.5 font-medium text-ink">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+
+        <div className="space-y-4 lg:col-span-2">
+          <section className="rounded-lg border border-slate-200 bg-white p-5">
+            <h2 className="mb-4 text-sm font-semibold text-ink">Dispatch</h2>
+            <label className="block text-xs text-slate-500">Status</label>
+            <select className={`${select} mt-1`} value={s.status} onChange={(e) => setStatus(s.id, e.target.value)}>
+              {STATUSES.map((x) => <option key={x}>{x}</option>)}
+            </select>
+            {s.mode === 'Road' && (
+              <>
+                <label className="mt-4 block text-xs text-slate-500">Assigned vehicle</label>
+                <select className={`${select} mt-1`} value={s.vehicleId || ''} onChange={(e) => assignVehicle(s.id, e.target.value)}>
+                  <option value="">Not assigned</option>
+                  {options.map((v) => <option key={v.id} value={v.id}>{v.id} · {v.type} · {v.base}</option>)}
+                </select>
+                {vehicle && (
+                  <div className="mt-3 flex items-center gap-3 rounded-md bg-slate-50 p-3 text-sm">
+                    <Truck size={18} className="text-slate-500" />
+                    <div>
+                      <div className="font-medium text-ink">{vehicle.plate}</div>
+                      <div className="text-xs text-slate-500">{driver ? `${driver.name} · ${driver.phone}` : 'No driver assigned'}</div>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-slate-200 bg-white p-5">
+            <h2 className="mb-4 text-sm font-semibold text-ink">Details</h2>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm">
+              {fields.map(([k, v]) => (
+                <div key={k}>
+                  <dt className="text-xs text-slate-500">{k}</dt>
+                  <dd className="tabular mt-0.5 font-medium text-ink">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
       </div>
     </div>
   )

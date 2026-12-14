@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Download } from 'lucide-react'
-import { shipments, STATUSES, fmtDate } from '../data/mock.js'
+import { Download, Plus } from 'lucide-react'
+import { STATUSES, fmtDate } from '../data/mock.js'
+import { useData } from '../data/store.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 
 const PAGE = 12
 
 export default function Shipments() {
+  const { shipments } = useData()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All')
   const [page, setPage] = useState(0)
@@ -18,7 +20,7 @@ export default function Shipments() {
         (status === 'All' || s.status === status) &&
         (!t || [s.id, s.customer, s.origin, s.destination].some((v) => v.toLowerCase().includes(t))),
     )
-  }, [q, status])
+  }, [q, status, shipments])
 
   const pages = Math.max(1, Math.ceil(rows.length / PAGE))
   const view = rows.slice(page * PAGE, page * PAGE + PAGE)
@@ -39,9 +41,14 @@ export default function Shipments() {
           <h1 className="text-xl font-semibold text-ink">Shipments</h1>
           <p className="text-sm text-slate-500">{rows.length} of {shipments.length} shipments</p>
         </div>
-        <button onClick={exportCsv} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-          <Download size={16} /> Export CSV
-        </button>
+        <div className="flex gap-2">
+          <button onClick={exportCsv} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            <Download size={16} /> Export CSV
+          </button>
+          <Link to="/shipments/new" className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700">
+            <Plus size={16} /> New shipment
+          </Link>
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-3">

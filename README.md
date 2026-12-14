@@ -1,0 +1,1 @@
+"# next-full-strapi" 

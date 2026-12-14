@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { supabase, isDemo } from '../lib/supabase.js'
+import { translate } from '../i18n/locale.js'
 
 export const ROLES = { admin: 'Admin', dispatcher: 'Dispatcher', customer: 'Customer' }
 
@@ -23,7 +24,7 @@ const Ctx = createContext(null)
 
 async function loadProfile(authUser) {
   const { data, error } = await supabase.from('profiles').select('*').eq('id', authUser.id).single()
-  if (error) throw new Error('Your account has no profile yet. Ask an admin to add you in the profiles table.')
+  if (error) throw new Error(translate('Your account has no profile yet. Ask an admin to add you in the profiles table.'))
   return { id: authUser.id, email: authUser.email, fullName: data.full_name, role: data.role, customerId: data.customer_id }
 }
 
@@ -51,7 +52,7 @@ export function AuthProvider({ children }) {
   const signIn = async (email, password) => {
     if (isDemo) {
       const u = DEMO_USERS.find((x) => x.email === email.trim().toLowerCase())
-      if (!u) throw new Error('Unknown demo account. Use one of the accounts listed below.')
+      if (!u) throw new Error(translate('Unknown demo account. Use one of the accounts listed below.'))
       localStorage.setItem(SESSION_KEY, u.id)
       setUser(u)
       return

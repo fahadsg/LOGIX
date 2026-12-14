@@ -15,6 +15,7 @@ import ComingSoon from './pages/ComingSoon.jsx'
 import ShipmentForm from './pages/ShipmentForm.jsx'
 import Fleet from './pages/Fleet.jsx'
 import Warehouses from './pages/Warehouses.jsx'
+import { useT } from './i18n/index.jsx'
 const LiveMap = lazy(() => import('./pages/LiveMap.jsx'))
 
 function RequireAuth({ children }) {
@@ -32,6 +33,7 @@ function Allow({ perm, children }) {
 }
 
 export default function App() {
+  const { t } = useT()
   return (
     <Routes>
       <Route path="login" element={<Login />} />
@@ -41,7 +43,7 @@ export default function App() {
         <Route path="shipments/new" element={<ShipmentForm />} />
         <Route path="shipments/:id" element={<ShipmentDetail />} />
         <Route path="shipments/:id/edit" element={<ShipmentForm />} />
-        <Route path="map" element={<Allow perm="map"><Suspense fallback={<p className="text-sm text-slate-500">Loading map…</p>}><LiveMap /></Suspense></Allow>} />
+        <Route path="map" element={<Allow perm="map"><Suspense fallback={<p className="text-sm text-slate-500">{t("Loading map…")}</p>}><LiveMap /></Suspense></Allow>} />
         <Route path="tracking" element={<Tracking />} />
         <Route path="fleet" element={<Allow perm="fleet"><Fleet /></Allow>} />
         <Route path="warehouses" element={<Allow perm="warehouses"><Warehouses /></Allow>} />
@@ -49,7 +51,7 @@ export default function App() {
         <Route path="customers/:id" element={<Allow perm="customers"><CustomerDetail /></Allow>} />
         <Route path="billing" element={<Allow perm="billing"><Billing /></Allow>} />
         <Route path="billing/:id" element={<Allow perm="billing"><InvoiceDetail /></Allow>} />
-        <Route path="settings" element={<Allow perm="settings"><ComingSoon title="Settings" phase={4} /></Allow>} />
+        <Route path="settings" element={<Allow perm="settings"><ComingSoon title={t("Settings")} phase={4} /></Allow>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

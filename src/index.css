@@ -12,4 +12,5 @@
 
 html, body, #root { height: 100%; }
 body { @apply bg-slate-50 text-slate-800 antialiased; }
+:lang(ar) body { font-family: "IBM Plex Sans Arabic", var(--font-sans); }
 .tabular { font-variant-numeric: tabular-nums; }

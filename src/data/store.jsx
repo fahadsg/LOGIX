@@ -3,6 +3,8 @@ import { loadAll, persist, resetDemo, seedState } from './backend.js'
 import { timeline, buildInvoice } from './mock.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
+import { useT } from '../i18n/index.jsx'
+import { translate } from '../i18n/locale.js'
 
 const Ctx = createContext(null)
 
@@ -18,6 +20,7 @@ const nextNumber = (list, prefix) =>
   `${prefix}-${Math.max(0, ...list.map((x) => Number(String(x.id).split('-')[1]) || 0)) + 1}`
 
 export function DataProvider({ children }) {
+  const { t } = useT()
   const { user } = useAuth()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
@@ -48,7 +51,7 @@ export function DataProvider({ children }) {
     } catch (e) {
       dataRef.current = prev
       setData(prev)
-      setError(`Could not save: ${e.message}`)
+      setError(`${translate('Could not save:')} ${e.message}`)
       return false
     } finally {
       setSaving(false)
@@ -175,10 +178,10 @@ export function DataProvider({ children }) {
   }, [data, user, saving, error, commit])
 
   if (error && !data) {
-    return <div className="grid h-full place-items-center p-6 text-center text-sm text-rose-700">Could not load data: {error}</div>
+    return <div className="grid h-full place-items-center p-6 text-center text-sm text-rose-700">{t("Could not load data:")} {error}</div>
   }
   if (user && !api) {
-    return <div className="grid h-full place-items-center text-sm text-slate-500">Loading workspace…</div>
+    return <div className="grid h-full place-items-center text-sm text-slate-500">{t("Loading workspace…")}</div>
   }
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }

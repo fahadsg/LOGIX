@@ -1,3 +1,4 @@
+import { currentLocale } from '../i18n/locale.js'
 // Deterministic seed data. Used as-is in demo mode and exported to supabase/seed.sql.
 function rng(seed) {
   let s = seed
@@ -65,9 +66,9 @@ export const weeklyVolume = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].ma
 }))
 
 export const fmtDate = (iso) =>
-  iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) : '—'
+  iso ? new Date(iso).toLocaleDateString(currentLocale(), { day: '2-digit', month: 'short' }) : '—'
 export const fmtDateTime = (iso) =>
-  iso ? new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
+  iso ? new Date(iso).toLocaleString(currentLocale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
 
 export const CITY_COORDS = {
   Riyadh: [24.71, 46.68], Jeddah: [21.49, 39.19], Dammam: [26.43, 50.1], Dubai: [25.2, 55.27],

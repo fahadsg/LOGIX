@@ -1,3 +1,4 @@
+import { useT } from '../i18n/index.jsx'
 const styles = {
   Pending: 'bg-slate-100 text-slate-700',
   'Picked up': 'bg-sky-50 text-sky-700',
@@ -8,9 +9,10 @@ const styles = {
 }
 
 export default function StatusBadge({ status }) {
+  const { t } = useT()
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${styles[status]}`}>
-      {status}
+      {t(status)}
     </span>
   )
 }

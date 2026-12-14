@@ -1,6 +1,7 @@
 import { lazy } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
-import { useAuth, can } from './data/auth.jsx'
+import { useAuth } from './data/auth.jsx'
+import { can } from './data/roles.js'
 import Login from './pages/Login.jsx'
 import Onboarding from './pages/Onboarding.jsx'
 const Customers = lazy(() => import('./pages/Customers.jsx'))

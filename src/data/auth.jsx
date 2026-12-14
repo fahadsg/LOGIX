@@ -4,23 +4,12 @@ import { translate } from '../i18n/locale.js'
 import { seedMembers } from './seed.js'
 import { LOCAL_KEY } from './backend.js'
 
-export const ROLES = { admin: 'Admin', dispatcher: 'Dispatcher', customer: 'Customer' }
+const SESSION_KEY = 'logix:session'
 
-// Demo-mode accounts. In Supabase mode users live in auth.users + public.profiles.
-export const DEMO_USERS = seedMembers
 // Demo sign-in uses the team as saved in the browser, so role changes in Settings take effect.
 const demoMembers = () => {
   try { return JSON.parse(localStorage.getItem(LOCAL_KEY))?.members || seedMembers } catch { return seedMembers }
 }
-const SESSION_KEY = 'logix:session'
-
-// What each role may do. The UI uses this to hide things; in Supabase mode RLS enforces it on the server.
-const PERMS = {
-  admin: ['shipments:all', 'shipments:dispatch', 'fleet', 'warehouses', 'map', 'customers', 'customers:edit', 'billing', 'billing:manage', 'settings', 'demo:reset'],
-  dispatcher: ['shipments:all', 'shipments:dispatch', 'fleet', 'warehouses', 'map', 'customers'],
-  customer: ['billing'],
-}
-export const can = (user, perm) => !!user && PERMS[user.role]?.includes(perm)
 
 const Ctx = createContext(null)
 

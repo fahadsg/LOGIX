@@ -22,19 +22,27 @@ const nextNumber = (list, prefix) =>
 export function DataProvider({ children }) {
   const { t } = useT()
   const { user } = useAuth()
-  const [data, setData] = useState(null)
+  // Data is tagged with the user it was loaded for, so a different user never sees it, even for a frame.
+  const [loaded, setLoaded] = useState({ owner: null, data: null })
+  const data = user && loaded.owner === user.id ? loaded.data : null
+  const setData = useCallback((d) => setLoaded((l) => ({ ...l, data: d })), [])
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
   const dataRef = useRef(null)
   const userRef = useRef(user)
   useEffect(() => { userRef.current = user }, [user])
+  const resetAll = useCallback(() => {
+    resetDemo()
+    const s = seedState()
+    dataRef.current = s
+    setLoaded({ owner: userRef.current?.id, data: s })
+  }, [])
 
   useEffect(() => {
-    if (!user) { setData(null); dataRef.current = null; return }
+    if (!user) return
     let live = true
-    setError(null)
     loadAll()
-      .then((d) => { if (live) { dataRef.current = d; setData(d) } })
+      .then((d) => { if (live) { dataRef.current = d; setError(null); setLoaded({ owner: user.id, data: d }) } })
       .catch((e) => live && setError(e.message))
     return () => { live = false }
   }, [user])
@@ -64,7 +72,7 @@ export function DataProvider({ children }) {
     } finally {
       setSaving(false)
     }
-  }, [])
+  }, [setData])
 
   const api = useMemo(() => {
     if (!data) return null
@@ -92,7 +100,7 @@ export function DataProvider({ children }) {
 
       async saveShipment(input) {
         // Demo: sequential ids. Supabase: other users' shipments may be invisible (RLS), so use a time-based id.
-        const id = input.id || (isDemo ? nextNumber(dataRef.current.shipments, 'SHP') : `SHP-${Math.floor(Date.now() / 1000) % 1e8}`)
+        const id = input.id || (isDemo ? nextNumber(data.shipments, 'SHP') : `SHP-${Math.floor(Date.now() / 1000) % 1e8}`)
         const ok = await commit((d) => {
           const prev = d.shipments.find((s) => s.id === id)
           const createdAt = prev?.createdAt || new Date().toISOString()
@@ -140,7 +148,7 @@ export function DataProvider({ children }) {
       })),
 
       async saveCustomer(input) {
-        const id = input.id || nextNumber(dataRef.current.customers, 'CUS').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
+        const id = input.id || nextNumber(data.customers, 'CUS').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
         const ok = await commit((d) => {
           const prev = d.customers.find((c) => c.id === id)
           const rec = { ...prev, ...input, id, createdAt: prev?.createdAt || new Date().toISOString() }
@@ -188,7 +196,7 @@ export function DataProvider({ children }) {
 
       // Keeps at least one admin, and an admin can't demote themselves.
       setMemberRole: (memberId, role, customerId = null) => commit((d) => {
-        if (memberId === userRef.current?.id) return d
+        if (memberId === user?.id) return d
         const members = d.members.map((m) => (m.id === memberId ? { ...m, role, customerId: role === 'customer' ? customerId : null } : m))
         if (!members.some((m) => m.role === 'admin')) return d
         return { ...d, members }
@@ -206,15 +214,15 @@ export function DataProvider({ children }) {
       revokeInvitation: (id) => commit((d) => ({ ...d, invitations: d.invitations.filter((i) => i.id !== id) })),
 
       reset: isDemo
-        ? () => { resetDemo(); const s = seedState(); dataRef.current = s; setData(s) }
+        ? resetAll
         : null,
     }
-  }, [data, user, saving, error, commit])
+  }, [data, user, saving, error, commit, resetAll])
 
   if (error && !data) {
     return <div className="grid h-full place-items-center p-6 text-center text-sm text-rose-700">{t("Could not load data:")} {error}</div>
   }
-  if (user && !api) {
+  if (user && !data) {
     return <div className="grid h-full place-items-center text-sm text-slate-500">{t("Loading workspace…")}</div>
   }
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>

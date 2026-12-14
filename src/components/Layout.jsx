@@ -4,7 +4,8 @@ import {
   LayoutDashboard, Package, MapPin, Truck, Warehouse, Users, Receipt, Settings, Search, Menu, X, Map, LogOut, AlertCircle,
 } from 'lucide-react'
 import { useData } from '../data/store.jsx'
-import { useAuth, can, ROLES } from '../data/auth.jsx'
+import { useAuth } from '../data/auth.jsx'
+import { can, ROLES } from '../data/roles.js'
 import { isDemo } from '../lib/supabase.js'
 import LangToggle from './LangToggle.jsx'
 import NotificationBell from './NotificationBell.jsx'

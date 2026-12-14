@@ -1,5 +1,5 @@
 import { isOverdue } from './mock.js'
-import { can } from './auth.jsx'
+import { can } from './roles.js'
 
 // Derived from current data, so they're always in sync. "Read" state is kept per browser.
 export function buildNotifications(data, user) {

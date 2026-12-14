@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Pencil, Truck } from 'lucide-react'
 import { fmtDate, STATUSES } from '../data/mock.js'
 import { useData } from '../data/store.jsx'
+import { useAuth, can } from '../data/auth.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import Timeline from '../components/Timeline.jsx'
 
@@ -10,6 +11,7 @@ const select = 'w-full rounded-md border border-slate-200 bg-white px-3 py-2 tex
 export default function ShipmentDetail() {
   const { id } = useParams()
   const { getShipment, vehicles, drivers, setStatus, assignVehicle, isVehicleFree } = useData()
+  const { user } = useAuth()
   const s = getShipment(id)
 
   if (!s) {
@@ -23,10 +25,12 @@ export default function ShipmentDetail() {
 
   const vehicle = vehicles.find((v) => v.id === s.vehicleId)
   const driver = vehicle && drivers.find((d) => d.id === vehicle.driverId)
+  const dispatch = can(user, 'shipments:dispatch')
+  const editable = dispatch || s.status === 'Pending'
   const options = vehicles.filter((v) => v.id === s.vehicleId || (v.status !== 'Maintenance' && isVehicleFree(v.id, s.id)))
 
   const fields = [
-    ['Customer', s.customer], ['Carrier', s.carrier], ['Mode', s.mode],
+    ['Customer', dispatch ? <Link key="c" to={`/customers/${s.customerId}`} className="text-brand-700 hover:underline">{s.customer}</Link> : s.customer], ['Carrier', s.carrier], ['Mode', s.mode],
     ['Pieces', s.pieces], ['Weight', `${Number(s.weightKg).toLocaleString()} kg`], ['Declared value', `$${Number(s.valueUsd).toLocaleString()}`],
     ['Created', fmtDate(s.createdAt)], ['ETA', fmtDate(s.eta)],
   ]
@@ -39,9 +43,9 @@ export default function ShipmentDetail() {
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-xl font-semibold text-ink">{s.id}</h1>
         <StatusBadge status={s.status} />
-        <Link to={`/shipments/${s.id}/edit`} className="ml-auto inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+        {editable && <Link to={`/shipments/${s.id}/edit`} className="ml-auto inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
           <Pencil size={14} /> Edit
-        </Link>
+        </Link>}
       </div>
       <p className="-mt-3 text-sm text-slate-500">{s.origin} → {s.destination}</p>
 
@@ -52,7 +56,7 @@ export default function ShipmentDetail() {
         </section>
 
         <div className="space-y-4 lg:col-span-2">
-          <section className="rounded-lg border border-slate-200 bg-white p-5">
+          {dispatch && <section className="rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="mb-4 text-sm font-semibold text-ink">Dispatch</h2>
             <label className="block text-xs text-slate-500">Status</label>
             <select className={`${select} mt-1`} value={s.status} onChange={(e) => setStatus(s.id, e.target.value)}>
@@ -76,7 +80,7 @@ export default function ShipmentDetail() {
                 )}
               </>
             )}
-          </section>
+          </section>}
 
           <section className="rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="mb-4 text-sm font-semibold text-ink">Details</h2>

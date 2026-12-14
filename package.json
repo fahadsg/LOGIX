@@ -7,9 +7,11 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "seed:sql": "node scripts/gen-seed.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",

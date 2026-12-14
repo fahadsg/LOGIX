@@ -3,12 +3,15 @@ import { Link } from 'react-router-dom'
 import { Download, Plus } from 'lucide-react'
 import { STATUSES, fmtDate } from '../data/mock.js'
 import { useData } from '../data/store.jsx'
+import { useAuth } from '../data/auth.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 
 const PAGE = 12
 
 export default function Shipments() {
   const { shipments } = useData()
+  const { user } = useAuth()
+  const isCustomer = user.role === 'customer'
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All')
   const [page, setPage] = useState(0)
@@ -46,7 +49,7 @@ export default function Shipments() {
             <Download size={16} /> Export CSV
           </button>
           <Link to="/shipments/new" className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700">
-            <Plus size={16} /> New shipment
+            <Plus size={16} /> {isCustomer ? 'Book shipment' : 'New shipment'}
           </Link>
         </div>
       </div>

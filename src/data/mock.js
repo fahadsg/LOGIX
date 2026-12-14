@@ -1,4 +1,4 @@
-// Deterministic mock data. In Phase 3 this module is replaced by a real API client.
+// Deterministic seed data. Used as-is in demo mode and exported to supabase/seed.sql.
 function rng(seed) {
   let s = seed
   return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646
@@ -112,3 +112,66 @@ export const seedWarehouses = [
   { id: 'WH-DXB', name: 'Dubai Jebel Ali', city: 'Dubai', capacityPallets: 5000, usedPallets: 3120, docks: 16, manager: 'Imran Qureshi' },
   { id: 'WH-DOH', name: 'Doha Logistics Park', city: 'Doha', capacityPallets: 1800, usedPallets: 940, docks: 6, manager: 'Jassim Al-Kuwari' },
 ]
+
+const CONTACTS = ['Huda Al-Saleh', 'Waleed Ibrahim', 'Dr. Lina Karam', 'Sami Youssef', 'Abdullah Al-Rashid', 'Mona Fawzi', 'Kareem Odeh', 'Reem Al-Fahad']
+const CUSTOMER_CITIES = ['Riyadh', 'Dubai', 'Jeddah', 'Doha', 'Riyadh', 'Jeddah', 'Dammam', 'Kuwait City']
+export const seedCustomers = CUSTOMERS.map((name, i) => ({
+  id: `CUS-${String(i + 1).padStart(3, '0')}`,
+  name,
+  contactName: CONTACTS[i],
+  email: `ops@${name.toLowerCase().replace(/[^a-z]+/g, '')}.example`,
+  phone: `+966 1${i} ${String(4000000 + i * 137731).slice(0, 7)}`,
+  city: CUSTOMER_CITIES[i],
+  paymentTermsDays: [30, 15, 45, 30, 15, 30, 60, 30][i],
+  createdAt: new Date(TODAY.getTime() - (200 - i * 17) * day).toISOString(),
+}))
+const customerIdByName = Object.fromEntries(seedCustomers.map((c) => [c.name, c.id]))
+seedShipments.forEach((s) => { s.customerId = customerIdByName[s.customer] })
+
+// Price per shipment = base fee + per-kg rate, VAT on top.
+export const VAT_RATE = 0.15
+export const seedRateCard = [
+  { mode: 'Road', baseFee: 45, perKg: 0.35 },
+  { mode: 'Air', baseFee: 120, perKg: 2.6 },
+  { mode: 'Sea', baseFee: 300, perKg: 0.12 },
+]
+export const shipmentCharge = (s, rates) => {
+  const r = rates.find((x) => x.mode === s.mode) || { baseFee: 0, perKg: 0 }
+  return Math.round((Number(r.baseFee) + Number(r.perKg) * Number(s.weightKg)) * 100) / 100
+}
+export const buildInvoice = ({ id, customer, shipments, rates, issuedAt }) => {
+  const lineAmounts = Object.fromEntries(shipments.map((s) => [s.id, shipmentCharge(s, rates)]))
+  const subtotal = Math.round(Object.values(lineAmounts).reduce((t, x) => t + x, 0) * 100) / 100
+  const vat = Math.round(subtotal * VAT_RATE * 100) / 100
+  return {
+    id,
+    customerId: customer.id,
+    shipmentIds: shipments.map((s) => s.id),
+    lineAmounts, // frozen at issue time so later rate changes don't alter the invoice
+    issuedAt,
+    dueAt: new Date(new Date(issuedAt).getTime() + customer.paymentTermsDays * day).toISOString(),
+    status: 'Unpaid',
+    paidAt: null,
+    subtotal,
+    vat,
+    total: Math.round((subtotal + vat) * 100) / 100,
+  }
+}
+
+// Invoice delivered shipments created more than a week ago, one invoice per customer.
+export const seedInvoices = (() => {
+  const cutoff = TODAY.getTime() - 7 * day
+  const out = []
+  seedCustomers.forEach((c, i) => {
+    const list = seedShipments.filter((s) => s.customerId === c.id && s.status === 'Delivered' && new Date(s.createdAt).getTime() < cutoff)
+    if (!list.length) return
+    const issuedAt = new Date(TODAY.getTime() - (8 + i * 4) * day).toISOString()
+    const inv = buildInvoice({ id: `INV-${2026100 + i + 1}`, customer: c, shipments: list, rates: seedRateCard, issuedAt })
+    if (i % 3 === 0) { inv.status = 'Paid'; inv.paidAt = new Date(TODAY.getTime() - 2 * day).toISOString() }
+    out.push(inv)
+  })
+  return out
+})()
+
+export const fmtMoney = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+export const isOverdue = (inv, now = new Date()) => inv.status === 'Unpaid' && new Date(inv.dueAt) < now

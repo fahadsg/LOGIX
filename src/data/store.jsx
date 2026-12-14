@@ -1,128 +1,185 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { seedShipments, seedVehicles, seedDrivers, seedWarehouses, timeline, TODAY } from './mock.js'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { loadAll, persist, resetDemo, seedState } from './backend.js'
+import { timeline, buildInvoice } from './mock.js'
+import { useAuth } from './auth.jsx'
+import { isDemo } from '../lib/supabase.js'
 
-// Client-side store persisted to localStorage. Phase 3 swaps this for API calls
-// behind the same hook interface, so pages don't change.
-const KEY = 'logix:data:v2'
 const Ctx = createContext(null)
 
-function seed() {
-  // Put the first in-transit / out-for-delivery shipments on trucks so the fleet isn't empty.
-  const vehicles = seedVehicles.map((v) => ({ ...v }))
-  const free = vehicles.filter((v) => v.status === 'Available')
-  const shipments = seedShipments.map((s) => {
-    if (['In transit', 'Out for delivery', 'Delayed'].includes(s.status) && s.mode === 'Road' && free.length) {
-      const v = free.shift()
-      v.status = 'On trip'
-      return { ...s, vehicleId: v.id, carrier: 'Own fleet' }
-    }
-    return s
+// Vehicle status follows its trips. Unchanged vehicles keep their identity so they aren't re-saved.
+const syncVehicles = (shipments, vehicles) =>
+  vehicles.map((v) => {
+    if (v.status === 'Maintenance') return v
+    const status = shipments.some((s) => s.vehicleId === v.id && s.status !== 'Delivered') ? 'On trip' : 'Available'
+    return status === v.status ? v : { ...v, status }
   })
-  return { shipments, vehicles, drivers: seedDrivers, warehouses: seedWarehouses }
-}
 
-function load() {
-  try {
-    const raw = localStorage.getItem(KEY)
-    if (raw) return JSON.parse(raw)
-  } catch { /* ignore corrupt storage */ }
-  return seed()
-}
+const nextNumber = (list, prefix) =>
+  `${prefix}-${Math.max(0, ...list.map((x) => Number(String(x.id).split('-')[1]) || 0)) + 1}`
 
 export function DataProvider({ children }) {
-  const [data, setData] = useState(load)
+  const { user } = useAuth()
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const dataRef = useRef(null)
 
   useEffect(() => {
-    localStorage.setItem(KEY, JSON.stringify(data))
-  }, [data])
+    if (!user) { setData(null); dataRef.current = null; return }
+    let live = true
+    setError(null)
+    loadAll()
+      .then((d) => { if (live) { dataRef.current = d; setData(d) } })
+      .catch((e) => live && setError(e.message))
+    return () => { live = false }
+  }, [user])
+
+  // Apply a change locally right away, then save it. On failure, roll back and show the error.
+  const commit = useCallback(async (fn) => {
+    const prev = dataRef.current
+    const next = fn(prev)
+    if (!next || next === prev) return false
+    dataRef.current = next
+    setData(next)
+    setSaving(true)
+    try {
+      await persist(prev, next)
+      return true
+    } catch (e) {
+      dataRef.current = prev
+      setData(prev)
+      setError(`Could not save: ${e.message}`)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }, [])
 
   const api = useMemo(() => {
-    const nextId = () => {
-      const max = Math.max(...data.shipments.map((s) => Number(s.id.split('-')[1])))
-      return `SHP-${max + 1}`
-    }
-
-    const freeVehicle = (state, vehicleId, exceptShipmentId) =>
-      !state.shipments.some((s) => s.vehicleId === vehicleId && s.id !== exceptShipmentId && s.status !== 'Delivered')
-
-    const syncVehicles = (shipments, vehicles) =>
-      vehicles.map((v) => {
-        if (v.status === 'Maintenance') return v
-        const busy = shipments.some((s) => s.vehicleId === v.id && s.status !== 'Delivered')
-        return { ...v, status: busy ? 'On trip' : 'Available' }
-      })
+    if (!data) return null
+    // Customers only ever see their own records (RLS does the same on the server).
+    const mine = (list, key = 'customerId') => (user?.role === 'customer' ? list.filter((x) => x[key] === user.customerId) : list)
+    const shipments = mine(data.shipments)
+    const isFree = (d, vehicleId, exceptShipmentId) =>
+      !d.shipments.some((s) => s.vehicleId === vehicleId && s.id !== exceptShipmentId && s.status !== 'Delivered')
+    const invoicedIds = new Set(data.invoices.flatMap((i) => i.shipmentIds))
 
     return {
       ...data,
-      getShipment: (id) => data.shipments.find((s) => s.id.toLowerCase() === String(id).trim().toLowerCase()),
+      shipments,
+      customers: mine(data.customers, 'id'),
+      invoices: mine(data.invoices),
+      saving,
+      error,
+      clearError: () => setError(null),
+      getShipment: (id) => shipments.find((s) => s.id.toLowerCase() === String(id).trim().toLowerCase()),
+      isVehicleFree: (vehicleId, exceptShipmentId) => isFree(data, vehicleId, exceptShipmentId),
+      uninvoiced: shipments.filter((s) => s.status === 'Delivered' && !invoicedIds.has(s.id)),
 
-      saveShipment(input) {
-        const isNew = !input.id
-        const id = input.id || nextId()
-        setData((d) => {
+      async saveShipment(input) {
+        // Demo: sequential ids. Supabase: other users' shipments may be invisible (RLS), so use a time-based id.
+        const id = input.id || (isDemo ? nextNumber(dataRef.current.shipments, 'SHP') : `SHP-${Math.floor(Date.now() / 1000) % 1e8}`)
+        const ok = await commit((d) => {
           const prev = d.shipments.find((s) => s.id === id)
-          const createdAt = prev?.createdAt || TODAY.toISOString()
+          const createdAt = prev?.createdAt || new Date().toISOString()
           const status = input.status || prev?.status || 'Pending'
+          const customer = d.customers.find((c) => c.id === input.customerId)
+          const keepEvents = prev && prev.status === status && prev.origin === input.origin && prev.destination === input.destination
           const rec = {
-            ...prev,
-            ...input,
-            id,
-            createdAt,
-            status,
+            ...prev, ...input, id, createdAt, status,
+            customer: customer?.name || input.customer,
             vehicleId: input.vehicleId || null,
-            events: prev && prev.status === status && prev.origin === input.origin && prev.destination === input.destination
-              ? prev.events
-              : timeline(status, new Date(createdAt), input.origin, input.destination),
+            events: keepEvents ? prev.events : timeline(status, new Date(createdAt), input.origin, input.destination),
           }
-          const shipments = isNew ? [rec, ...d.shipments] : d.shipments.map((s) => (s.id === id ? rec : s))
-          return { ...d, shipments, vehicles: syncVehicles(shipments, d.vehicles) }
+          const list = prev ? d.shipments.map((s) => (s.id === id ? rec : s)) : [rec, ...d.shipments]
+          return { ...d, shipments: list, vehicles: syncVehicles(list, d.vehicles) }
         })
-        return id
+        return ok ? id : null
       },
 
-      setStatus(id, status) {
-        setData((d) => {
-          const shipments = d.shipments.map((s) =>
-            s.id === id ? { ...s, status, events: timeline(status, new Date(s.createdAt), s.origin, s.destination) } : s,
-          )
-          return { ...d, shipments, vehicles: syncVehicles(shipments, d.vehicles) }
+      setStatus: (id, status) => commit((d) => {
+        const list = d.shipments.map((s) =>
+          s.id === id ? { ...s, status, events: timeline(status, new Date(s.createdAt), s.origin, s.destination) } : s)
+        return { ...d, shipments: list, vehicles: syncVehicles(list, d.vehicles) }
+      }),
+
+      assignVehicle: (shipmentId, vehicleId) => commit((d) => {
+        if (vehicleId && !isFree(d, vehicleId, shipmentId)) return d
+        const list = d.shipments.map((s) =>
+          s.id === shipmentId ? { ...s, vehicleId: vehicleId || null, carrier: vehicleId ? 'Own fleet' : s.carrier } : s)
+        return { ...d, shipments: list, vehicles: syncVehicles(list, d.vehicles) }
+      }),
+
+      setVehicleMaintenance: (vehicleId, on) => commit((d) => {
+        if (on && !isFree(d, vehicleId)) return d
+        const vehicles = d.vehicles.map((v) => (v.id === vehicleId ? { ...v, status: on ? 'Maintenance' : 'Available' } : v))
+        return { ...d, vehicles: syncVehicles(d.shipments, vehicles) }
+      }),
+
+      setVehicleDriver: (vehicleId, driverId) => commit((d) => ({
+        ...d,
+        vehicles: d.vehicles.map((v) => {
+          if (v.id === vehicleId) return { ...v, driverId: driverId || null }
+          if (driverId && v.driverId === driverId) return { ...v, driverId: null } // one truck per driver
+          return v
+        }),
+      })),
+
+      async saveCustomer(input) {
+        const id = input.id || nextNumber(dataRef.current.customers, 'CUS').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
+        const ok = await commit((d) => {
+          const prev = d.customers.find((c) => c.id === id)
+          const rec = { ...prev, ...input, id, createdAt: prev?.createdAt || new Date().toISOString() }
+          const customers = prev ? d.customers.map((c) => (c.id === id ? rec : c)) : [...d.customers, rec]
+          // keep the denormalized name on shipments in step
+          const shipments = prev && prev.name !== rec.name
+            ? d.shipments.map((s) => (s.customerId === id ? { ...s, customer: rec.name } : s))
+            : d.shipments
+          return { ...d, customers, shipments }
         })
+        return ok ? id : null
       },
 
-      assignVehicle(shipmentId, vehicleId) {
-        setData((d) => {
-          if (vehicleId && !freeVehicle(d, vehicleId, shipmentId)) return d
-          const shipments = d.shipments.map((s) =>
-            s.id === shipmentId ? { ...s, vehicleId: vehicleId || null, carrier: vehicleId ? 'Own fleet' : s.carrier } : s,
-          )
-          return { ...d, shipments, vehicles: syncVehicles(shipments, d.vehicles) }
-        })
-      },
+      // One invoice per customer for delivered shipments that haven't been billed.
+      generateInvoices: () => commit((d) => {
+        const billed = new Set(d.invoices.flatMap((i) => i.shipmentIds))
+        const todo = d.shipments.filter((s) => s.status === 'Delivered' && !billed.has(s.id))
+        if (!todo.length) return d
+        const invoices = [...d.invoices]
+        let n = Math.max(2026100, ...invoices.map((i) => Number(i.id.split('-')[1])))
+        const issuedAt = new Date().toISOString()
+        for (const c of d.customers) {
+          const list = todo.filter((s) => s.customerId === c.id)
+          if (list.length) invoices.push(buildInvoice({ id: `INV-${++n}`, customer: c, shipments: list, rates: d.rateCard, issuedAt }))
+        }
+        return { ...d, invoices }
+      }),
 
-      setVehicleMaintenance(vehicleId, on) {
-        setData((d) => {
-          if (on && !freeVehicle(d, vehicleId)) return d
-          const vehicles = d.vehicles.map((v) => (v.id === vehicleId ? { ...v, status: on ? 'Maintenance' : 'Available' } : v))
-          return { ...d, vehicles: syncVehicles(d.shipments, vehicles) }
-        })
-      },
+      markInvoicePaid: (id, paid) => commit((d) => ({
+        ...d,
+        invoices: d.invoices.map((i) => (i.id === id ? { ...i, status: paid ? 'Paid' : 'Unpaid', paidAt: paid ? new Date().toISOString() : null } : i)),
+      })),
 
-      setVehicleDriver(vehicleId, driverId) {
-        setData((d) => ({
-          ...d,
-          vehicles: d.vehicles.map((v) => {
-            if (v.id === vehicleId) return { ...v, driverId: driverId || null }
-            if (driverId && v.driverId === driverId) return { ...v, driverId: null } // a driver drives one truck
-            return v
-          }),
-        }))
-      },
+      saveRates: (rates) => commit((d) => ({
+        ...d,
+        rateCard: d.rateCard.map((r) => {
+          const n = rates.find((x) => x.mode === r.mode)
+          return n && (n.baseFee !== r.baseFee || n.perKg !== r.perKg) ? { ...r, baseFee: n.baseFee, perKg: n.perKg } : r
+        }),
+      })),
 
-      isVehicleFree: (vehicleId, exceptShipmentId) => freeVehicle(data, vehicleId, exceptShipmentId),
-      reset: () => setData(seed()),
+      reset: isDemo
+        ? () => { resetDemo(); const s = seedState(); dataRef.current = s; setData(s) }
+        : null,
     }
-  }, [data])
+  }, [data, user, saving, error, commit])
 
+  if (error && !data) {
+    return <div className="grid h-full place-items-center p-6 text-center text-sm text-rose-700">Could not load data: {error}</div>
+  }
+  if (user && !api) {
+    return <div className="grid h-full place-items-center text-sm text-slate-500">Loading workspace…</div>
+  }
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>
 }
 

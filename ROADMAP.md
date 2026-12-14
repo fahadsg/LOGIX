@@ -18,11 +18,14 @@
 - Warehouses: capacity utilization, inbound / outbound shipments per site
 - Live map (Leaflet + OpenStreetMap): shipments on the move and warehouses; lazy-loaded
 
-## Phase 3 — Backend & business
-- Real backend (Supabase or Node API) replacing the mock data layer
-- Authentication and roles (admin, dispatcher, customer)
-- Customers module and customer self-service portal
-- Billing: rates, invoices, payment status
+## Phase 3 — Backend & business ✅
+- Two modes: **demo** (browser storage, demo accounts) and **Supabase** (turns on when env vars are set)
+- Backend adapter (`src/data/backend.js`): loads all tables, saves only changed rows, rolls back and shows an error on failure
+- Supabase schema with Row Level Security (`supabase/schema.sql`) and seed data (`supabase/seed.sql`, from `npm run seed:sql`)
+- Sign-in and roles: admin, dispatcher, customer; navigation and routes follow permissions
+- Customer portal: customers see only their shipments and invoices, book shipments, edit while Pending
+- Customers module: list, detail (shipments, invoices, balance), create / edit
+- Billing: rate card, invoice generation from delivered shipments, paid / unpaid / overdue, printable invoice (Print → PDF)
 
 ## Phase 4 — SaaS & polish
 - Multi-tenant workspaces, settings, team invites

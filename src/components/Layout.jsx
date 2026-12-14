@@ -1,33 +1,76 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Package, MapPin, Truck, Warehouse, Users, Receipt, Settings, Search, Menu, X, Bell, Map,
+  LayoutDashboard, Package, MapPin, Truck, Warehouse, Users, Receipt, Settings, Search, Menu, X, Bell, Map, LogOut, AlertCircle,
 } from 'lucide-react'
 import { useData } from '../data/store.jsx'
+import { useAuth, can, ROLES } from '../data/auth.jsx'
+import { isDemo } from '../lib/supabase.js'
 
+// perm: required permission (see auth.jsx); none = everyone signed in
 const nav = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/shipments', label: 'Shipments', icon: Package },
   { to: '/tracking', label: 'Tracking', icon: MapPin },
-  { to: '/map', label: 'Live map', icon: Map },
-  { to: '/fleet', label: 'Fleet', icon: Truck },
-  { to: '/warehouses', label: 'Warehouses', icon: Warehouse },
-  { to: '/customers', label: 'Customers', icon: Users },
-  { to: '/billing', label: 'Billing', icon: Receipt },
-  { to: '/settings', label: 'Settings', icon: Settings },
+  { to: '/map', label: 'Live map', icon: Map, perm: 'map' },
+  { to: '/fleet', label: 'Fleet', icon: Truck, perm: 'fleet' },
+  { to: '/warehouses', label: 'Warehouses', icon: Warehouse, perm: 'warehouses' },
+  { to: '/customers', label: 'Customers', icon: Users, perm: 'customers' },
+  { to: '/billing', label: 'Billing', icon: Receipt, perm: 'billing', customerLabel: 'Invoices' },
+  { to: '/settings', label: 'Settings', icon: Settings, perm: 'settings' },
 ]
 
 function DemoFooter() {
   const { reset } = useData()
+  const { user } = useAuth()
+  if (!isDemo) return null
   return (
     <div className="border-t border-slate-200 p-4 text-xs text-slate-500">
-      Demo workspace · data saved in this browser
-      <button onClick={() => confirm('Reset all demo data?') && reset()} className="mt-1 block text-brand-700 hover:underline">Reset demo data</button>
+      Demo mode · data saved in this browser
+      {can(user, 'demo:reset') && (
+        <button onClick={() => confirm('Reset all demo data?') && reset()} className="mt-1 block text-brand-700 hover:underline">Reset demo data</button>
+      )}
+    </div>
+  )
+}
+
+function UserMenu() {
+  const { user, signOut } = useAuth()
+  const [open, setOpen] = useState(false)
+  const initials = user.fullName.split(/\s+/).filter((w) => /^[A-Z]/.test(w)).slice(0, 2).map((w) => w[0]).join('')
+  return (
+    <div className="relative">
+      <button onClick={() => setOpen(!open)} className="flex items-center gap-2 rounded-md p-1 hover:bg-slate-100" aria-label="Account menu" aria-expanded={open}>
+        <span className="grid h-8 w-8 place-items-center rounded-full bg-slate-800 text-xs font-semibold text-white">{initials}</span>
+        <span className="hidden text-left text-xs sm:block"><span className="block font-medium text-ink">{user.fullName}</span><span className="text-slate-500">{ROLES[user.role]}</span></span>
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-20 mt-2 w-56 rounded-md border border-slate-200 bg-white py-1 text-sm shadow-lg">
+            <div className="border-b border-slate-100 px-3 py-2 text-xs text-slate-500">{user.email}</div>
+            <button onClick={signOut} className="flex w-full items-center gap-2 px-3 py-2 text-left text-slate-700 hover:bg-slate-50"><LogOut size={15} /> Sign out</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function SaveError() {
+  const { error, clearError } = useData()
+  if (!error) return null
+  return (
+    <div role="alert" className="fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-md border border-rose-200 bg-white p-3 text-sm text-rose-700 shadow-lg">
+      <AlertCircle size={18} className="mt-0.5 shrink-0" />
+      <span className="flex-1">{error}</span>
+      <button onClick={clearError} className="text-slate-400 hover:text-ink" aria-label="Dismiss"><X size={16} /></button>
     </div>
   )
 }
 
 function Sidebar({ onNavigate }) {
+  const { user } = useAuth()
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center gap-2 px-5">
@@ -37,7 +80,7 @@ function Sidebar({ onNavigate }) {
         <span className="text-[15px] font-semibold text-ink">Shipline</span>
       </div>
       <nav className="flex-1 space-y-0.5 px-3 py-2">
-        {nav.map(({ to, label, icon: Icon, end }) => (
+        {nav.filter((n) => !n.perm || can(user, n.perm)).map(({ to, label, customerLabel, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
@@ -50,7 +93,7 @@ function Sidebar({ onNavigate }) {
             }
           >
             <Icon size={18} strokeWidth={1.75} />
-            {label}
+            {user.role === 'customer' && customerLabel ? customerLabel : label}
           </NavLink>
         ))}
       </nav>
@@ -71,7 +114,7 @@ export default function Layout() {
 
   return (
     <div className="flex h-full">
-      <aside className="hidden w-60 shrink-0 border-r border-slate-200 bg-white lg:block">
+      <aside className="hidden w-60 shrink-0 print:hidden border-r border-slate-200 bg-white lg:block">
         <Sidebar />
       </aside>
 
@@ -88,7 +131,7 @@ export default function Layout() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
+        <header className="print:hidden flex h-16 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
           <button className="p-1 text-slate-600 lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu size={22} />
           </button>
@@ -106,12 +149,13 @@ export default function Layout() {
               <Bell size={18} />
               <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500" />
             </button>
-            <div className="grid h-8 w-8 place-items-center rounded-full bg-slate-800 text-xs font-semibold text-white">OP</div>
+            <UserMenu />
           </div>
         </header>
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <Outlet />
         </main>
+        <SaveError />
       </div>
     </div>
   )

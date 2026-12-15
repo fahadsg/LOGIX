@@ -90,3 +90,13 @@ describe('ZATCA e-invoicing', () => {
     expect(fmtMoney(12, 'USD')).toBe('$12.00')
   })
 })
+
+import { needsUpgrade } from '../src/data/backend.js'
+describe('database errors', () => {
+  it('recognises a database that needs its update files', () => {
+    expect(needsUpgrade("Could not find the table 'public.picks' in the schema cache")).toBe(true)
+    expect(needsUpgrade('column invoices.icv does not exist')).toBe(true)
+    expect(needsUpgrade("Could not find the function public.credit_invoice(p_icv) in the schema cache")).toBe(true)
+    expect(needsUpgrade('Only admins can issue credit notes')).toBe(false)
+  })
+})

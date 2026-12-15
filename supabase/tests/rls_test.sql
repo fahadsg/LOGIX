@@ -48,6 +48,10 @@ select pg_temp.expect((select count(*) from invoices) = 0, 'dispatcher cannot se
 select pg_temp.expect(not pg_temp.blocked($$update vehicles set status = 'Available' where id = 'TRK-113'$$), 'dispatcher can update vehicles');
 select pg_temp.expect(pg_temp.blocked($$update customers set city = 'X'$$), 'dispatcher cannot edit customers');
 select pg_temp.expect(pg_temp.blocked($$update rate_cards set per_kg = 9$$), 'dispatcher cannot edit rates');
+select pg_temp.expect(pg_temp.blocked($$insert into vehicles (id, plate, type, capacity_kg) values ('TRK-D1', 'X 1', 'Van', 1000)$$), 'dispatcher cannot add vehicles');
+select pg_temp.expect(pg_temp.blocked($$delete from vehicles where id = 'TRK-114'$$), 'dispatcher cannot delete vehicles');
+select pg_temp.expect(pg_temp.blocked($$update drivers set phone = '0'$$), 'dispatcher cannot edit drivers');
+select pg_temp.expect(pg_temp.blocked($$insert into warehouses (id, name, city, capacity_pallets) values ('WH-D1', 'X', 'Riyadh', 10)$$), 'dispatcher cannot add warehouses');
 
 -- ── admin
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
@@ -60,6 +64,16 @@ update rate_cards set per_kg = 0.4 where mode = 'Road';
 select pg_temp.expect((select count(*) from audit_log where entity = 'rate' and changes ? 'per_kg') = 1, 'trigger logged rate change with diff');
 select pg_temp.expect((select actor_name from audit_log where entity = 'rate' limit 1) = 'Admin', 'trigger recorded actor');
 select pg_temp.expect((select count(*) from audit_log where entity = 'vehicle' and entity_id = 'TRK-113') = 1, 'dispatcher vehicle change was logged');
+insert into drivers (id, name, phone, license) values ('DRV-T1', 'Test Driver', '+966', 'Heavy');
+insert into vehicles (id, plate, type, capacity_kg, base, driver_id) values ('TRK-T1', 'T 1', 'Van', 1200, 'Riyadh', 'DRV-T1');
+insert into warehouses (id, name, city, capacity_pallets) values ('WH-T1', 'Test DC', 'Riyadh', 100);
+update warehouses set used_pallets = 40 where id = 'WH-T1';
+select pg_temp.expect((select count(*) from audit_log where entity = 'driver' and entity_id = 'DRV-T1') = 1, 'driver changes are logged');
+select pg_temp.expect((select count(*) from audit_log where entity = 'warehouse' and entity_id = 'WH-T1') = 2, 'warehouse changes are logged');
+delete from drivers where id = 'DRV-T1';
+select pg_temp.expect((select driver_id from vehicles where id = 'TRK-T1') is null, 'deleting a driver unassigns their vehicle');
+select pg_temp.expect(not pg_temp.blocked($$delete from vehicles where id = 'TRK-T1'$$), 'admin can delete vehicles');
+select pg_temp.expect(not pg_temp.blocked($$delete from warehouses where id = 'WH-T1'$$), 'admin can delete warehouses');
 insert into invitations (email, role) values ('invited@demo.test', 'dispatcher'), ('unconfirmed@demo.test', 'admin');
 
 -- ── invitations

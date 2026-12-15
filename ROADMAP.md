@@ -37,9 +37,14 @@
 - **Quality**: unit tests (Vitest), browser tests (Playwright), 37 database permission tests, GitHub Actions CI
 - **Performance**: route-level code splitting (main bundle 742 kB → 320 kB)
 
+## Phase 5 — Fleet & warehouse management ✅
+- Admins add, edit and delete vehicles, drivers and warehouses (validated forms; a vehicle on an open trip cannot be deleted)
+- Deleting a driver unassigns their vehicle; deleting a vehicle keeps past shipments' history
+- Driver and warehouse changes appear in the activity log
+- Database: vehicle delete policy, audit triggers on drivers/warehouses (`supabase/migrations/002_fleet_management.sql`)
+
 ## Not built yet (ideas for next phases)
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)
 - Real GPS positions on the live map (driver app or telematics integration)
 - Online payment of invoices (e.g. Stripe, Moyasar, HyperPay)
 - ZATCA-compliant e-invoices (QR code, XML) for Saudi Arabia
-- Editing / deleting fleet, drivers and warehouses from the UI (currently seed data + updates)

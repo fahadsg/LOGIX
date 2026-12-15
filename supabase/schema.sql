@@ -197,7 +197,8 @@ begin
     (select full_name from profiles where id = auth.uid()),
     case tg_table_name when 'shipments' then 'shipment' when 'vehicles' then 'vehicle' when 'customers' then 'customer'
       when 'invoices' then 'invoice' when 'rate_cards' then 'rate' when 'profiles' then 'member'
-      when 'organizations' then 'company' when 'invitations' then 'invitation' else tg_table_name end,
+      when 'organizations' then 'company' when 'invitations' then 'invitation'
+      when 'drivers' then 'driver' when 'warehouses' then 'warehouse' else tg_table_name end,
     coalesce(r ->> 'id', r ->> 'mode'),
     tg_op,
     diff
@@ -206,7 +207,7 @@ begin
 end $$;
 
 do $$ declare t text; begin
-  foreach t in array array['shipments', 'vehicles', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
+  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
     execute format('create trigger %I after insert or update or delete on %I for each row execute function log_change()', t || '_audit', t);
   end loop;
 end $$;
@@ -285,6 +286,7 @@ create policy "drivers admin" on drivers for all using (org_id = my_org() and is
 create policy "vehicles read" on vehicles for select using (org_id = my_org() and is_staff());
 create policy "vehicles staff update" on vehicles for update using (org_id = my_org() and is_staff()) with check (org_id = my_org());
 create policy "vehicles admin insert" on vehicles for insert with check (org_id = my_org() and is_admin());
+create policy "vehicles admin delete" on vehicles for delete using (org_id = my_org() and is_admin());
 create policy "warehouses read" on warehouses for select using (org_id = my_org() and is_staff());
 create policy "warehouses admin" on warehouses for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
 

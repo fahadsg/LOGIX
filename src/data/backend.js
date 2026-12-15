@@ -20,7 +20,7 @@ export const TABLES = {
 }
 
 // Tables whose changes appear in the activity log (and their human labels).
-export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
+export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
 const SKIP_FIELDS = new Set(['events', 'orgId'])
 
 // Field-level differences between two states, one entry per changed record.

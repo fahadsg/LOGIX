@@ -85,7 +85,7 @@ export const seedDrivers = DRIVER_NAMES.map((name, i) => ({
   rating: (4 + r()).toFixed(1),
 }))
 
-const VEHICLE_TYPES = [
+export const VEHICLE_TYPES = [
   { type: 'Box truck', capacityKg: 3500 },
   { type: 'Semi-trailer', capacityKg: 24000 },
   { type: 'Van', capacityKg: 1200 },

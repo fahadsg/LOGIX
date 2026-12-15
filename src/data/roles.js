@@ -4,7 +4,7 @@ export const ROLES = { admin: 'Admin', dispatcher: 'Dispatcher', customer: 'Cust
 
 // What each role may do. The UI uses this to hide things; in Supabase mode RLS enforces it on the server.
 const PERMS = {
-  admin: ['shipments:all', 'shipments:dispatch', 'fleet', 'warehouses', 'map', 'customers', 'customers:edit', 'billing', 'billing:manage', 'settings', 'demo:reset'],
+  admin: ['shipments:all', 'shipments:dispatch', 'fleet', 'fleet:edit', 'warehouses', 'warehouses:edit', 'map', 'customers', 'customers:edit', 'billing', 'billing:manage', 'settings', 'demo:reset'],
   dispatcher: ['shipments:all', 'shipments:dispatch', 'fleet', 'warehouses', 'map', 'customers'],
   customer: ['billing'],
 }

@@ -147,6 +147,52 @@ export function DataProvider({ children }) {
         }),
       })),
 
+      // Fleet & warehouses (admin). Ids are sequential per company: staff see every record, so no clashes.
+      async saveVehicle(input) {
+        const id = input.id || nextNumber(data.vehicles.length ? data.vehicles : [{ id: 'TRK-100' }], 'TRK')
+        const ok = await commit((d) => {
+          const prev = d.vehicles.find((v) => v.id === id)
+          const rec = { status: 'Available', ...prev, ...input, id, driverId: input.driverId || null }
+          let vehicles = prev ? d.vehicles.map((v) => (v.id === id ? rec : v)) : [...d.vehicles, rec]
+          if (rec.driverId) vehicles = vehicles.map((v) => (v.id !== id && v.driverId === rec.driverId ? { ...v, driverId: null } : v))
+          return { ...d, vehicles }
+        })
+        return ok ? id : null
+      },
+      // Not while the vehicle is on an open trip. Delivered shipments keep their history without the link.
+      deleteVehicle: (id) => commit((d) => {
+        if (!isFree(d, id)) return d
+        return {
+          ...d,
+          vehicles: d.vehicles.filter((v) => v.id !== id),
+          shipments: d.shipments.map((s) => (s.vehicleId === id ? { ...s, vehicleId: null } : s)),
+        }
+      }),
+      async saveDriver(input) {
+        const id = input.id || nextNumber(data.drivers, 'DRV').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
+        const ok = await commit((d) => {
+          const prev = d.drivers.find((x) => x.id === id)
+          const rec = { ...prev, ...input, id }
+          return { ...d, drivers: prev ? d.drivers.map((x) => (x.id === id ? rec : x)) : [...d.drivers, rec] }
+        })
+        return ok ? id : null
+      },
+      deleteDriver: (id) => commit((d) => ({
+        ...d,
+        drivers: d.drivers.filter((x) => x.id !== id),
+        vehicles: d.vehicles.map((v) => (v.driverId === id ? { ...v, driverId: null } : v)),
+      })),
+      async saveWarehouse(input) {
+        const id = input.id || nextNumber(data.warehouses, 'WH').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
+        const ok = await commit((d) => {
+          const prev = d.warehouses.find((w) => w.id === id)
+          const rec = { ...prev, ...input, id }
+          return { ...d, warehouses: prev ? d.warehouses.map((w) => (w.id === id ? rec : w)) : [...d.warehouses, rec] }
+        })
+        return ok ? id : null
+      },
+      deleteWarehouse: (id) => commit((d) => ({ ...d, warehouses: d.warehouses.filter((w) => w.id !== id) })),
+
       async saveCustomer(input) {
         const id = input.id || nextNumber(data.customers, 'CUS').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
         const ok = await commit((d) => {

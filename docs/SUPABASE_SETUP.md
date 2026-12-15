@@ -13,6 +13,10 @@
 1. **SQL Editor** ← **New query** ← الصق محتوى `supabase/schema.sql` ← **Run**.
 2. (اختياري) استعلام جديد ← الصق `supabase/seed.sql` ← **Run**: ينشئ شركة تجريبية "Shipline Logistics" ببياناتها.
 
+> **تحديث قاعدة بيانات موجودة:** إذا أنشأت الجداول من نسخة أقدم من `schema.sql`، شغّل ملفات
+> `supabase/migrations/` بالترتيب (كل ملف مرة واحدة، وتشغيله مرة ثانية آمن). مثلاً:
+> `001_table_grants.sql` يحل خطأ *permission denied for table*، و`002_fleet_management.sql` يضيف إدارة الأسطول.
+
 > إذا كنت شغّلت نسخة المرحلة 3 من `schema.sql` سابقاً، ابدأ من جديد أولاً (السطر الثالث في أعلى الملف يشرح الأمر).
 
 ## 3. إعدادات تسجيل الدخول
@@ -23,10 +27,12 @@
 - **Site URL**: رابط موقعك على Vercel (مثل `https://logix.vercel.app`) حتى يعيد رابط التأكيد المستخدم إلى موقعك.
 
 ## 4. ربط Vercel
-1. في Supabase: **Project Settings** ← **API**: انسخ **Project URL** و **anon public key**.
+1. في Supabase: **Project Settings** ← **API Keys**: انسخ **Project URL** و **Publishable key** (أو **anon public** في المشاريع القديمة). لا تستخدم **Secret / service_role** أبداً.
 2. في Vercel: المشروع ← **Settings** ← **Environment Variables**:
    - `VITE_SUPABASE_URL` = Project URL
-   - `VITE_SUPABASE_ANON_KEY` = anon key
+   - `VITE_SUPABASE_ANON_KEY` = Publishable key
+   - اختر النوع **Config** وليس Secret (Vercel يرفض Secret للمتغيرات التي تبدأ بـ `VITE_`، وهذا المفتاح علني أصلاً).
+   - اكتب الأسماء بلوحة مفاتيح إنجليزية: حرف التطويل العربي `ـ` يشبه `_` لكنه مرفوض.
 3. **Deployments** ← آخر نشر ← **Redeploy** (المتغيرات تُقرأ وقت البناء).
 
 مفتاح anon مصمم ليكون في المتصفح؛ الحماية من سياسات RLS. **لا تضع أبداً مفتاح `service_role` في Vercel أو في الكود.**

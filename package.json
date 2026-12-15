@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "seed:sql": "node scripts/gen-seed.mjs",
+    "upgrade:sql": "node scripts/gen-upgrade.mjs",
     "test": "vitest run",
     "e2e": "playwright test",
     "test:db": "bash scripts/test-db.sh"

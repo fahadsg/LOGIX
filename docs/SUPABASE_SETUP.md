@@ -15,7 +15,7 @@
 
 > **تحديث قاعدة بيانات موجودة:** إذا أنشأت الجداول من نسخة أقدم من `schema.sql`، شغّل ملفات
 > `supabase/migrations/` بالترتيب (كل ملف مرة واحدة، وتشغيله مرة ثانية آمن). مثلاً:
-> `001_table_grants.sql` يحل خطأ *permission denied for table*، و`002_fleet_management.sql` يضيف إدارة الأسطول.
+> `001_table_grants.sql` يحل خطأ *permission denied for table*، و`002_fleet_management.sql` يضيف إدارة الأسطول، و`003_inventory.sql` يضيف المخزون (الأصناف ومواقع التخزين والأرصدة).
 
 > إذا كنت شغّلت نسخة المرحلة 3 من `schema.sql` سابقاً، ابدأ من جديد أولاً (السطر الثالث في أعلى الملف يشرح الأمر).
 

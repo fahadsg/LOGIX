@@ -190,3 +190,46 @@ export const seedOrganization = {
   email: 'billing@shipline.example',
   phone: '+966 11 000 0000',
 }
+
+// ───────── inventory (warehouse phase 1)
+export const UNITS = ['Piece', 'Carton', 'Pallet']
+export const seedProducts = [
+  ['CUS-001', 'ANT-RICE-5', 'Basmati rice 5 kg', 'Carton', 60, 5.2],
+  ['CUS-001', 'ANT-OIL-12', 'Sunflower oil 12×1 L', 'Carton', 80, 11],
+  ['CUS-002', 'DRC-TWL-01', 'Bath towels, white', 'Carton', 50, 6],
+  ['CUS-003', 'GPH-PCM-500', 'Paracetamol 500 mg', 'Carton', 120, 3.5],
+  ['CUS-003', 'GPH-SYR-10', 'Syringes 10 ml', 'Carton', 100, 2.1],
+  ['CUS-004', 'OEL-TV-55', '55" LED TV', 'Piece', 20, 18],
+  ['CUS-004', 'OEL-PHN-A1', 'Smartphone A1', 'Carton', 200, 1.2],
+  ['CUS-005', 'NJF-DATE-1K', 'Dates 1 kg', 'Carton', 90, 10],
+  ['CUS-005', 'NJF-WTR-24', 'Water 24×330 ml', 'Carton', 70, 8.5],
+  ['CUS-006', 'RSA-TSH-M', 'Cotton T-shirts', 'Carton', 60, 7],
+  ['CUS-007', 'FAP-TYR-17', 'Tyres 17"', 'Piece', 24, 11],
+  ['CUS-007', 'FAP-OIL-5W', 'Engine oil 5W-30 4×4 L', 'Carton', 72, 15],
+].map(([customerId, sku, name, unit, unitsPerPallet, weightKg], i) => ({
+  id: `PRD-${String(i + 1).padStart(3, '0')}`, customerId, sku, name, unit, unitsPerPallet, weightKg, createdAt: '2026-11-02T08:00:00.000Z',
+}))
+
+// Riyadh and Doha track stock by location; the totals match their pallet counts above.
+const LAYOUT = { 'WH-RUH': { zones: 'ABCD', bays: 10, capacity: 100 }, 'WH-DOH': { zones: 'AB', bays: 10, capacity: 90 } }
+export const seedLocations = Object.entries(LAYOUT).flatMap(([warehouseId, { zones, bays, capacity }]) =>
+  [...zones].flatMap((z) => Array.from({ length: bays }, (_, b) => {
+    const code = `${z}-${String(b + 1).padStart(2, '0')}`
+    return { id: `${warehouseId}/${code}`, warehouseId, code, capacityPallets: capacity }
+  })))
+
+export const seedStock = Object.keys(LAYOUT).flatMap((wid, wi) => {
+  const locs = seedLocations.filter((l) => l.warehouseId === wid)
+  const target = seedWarehouses.find((w) => w.id === wid).usedPallets
+  // Deterministic spread of the pallet total over the locations, last two left empty.
+  const used = locs.slice(0, -2)
+  const weights = used.map((_, i) => 55 + ((i * 37 + wi * 11) % 41))
+  const sum = weights.reduce((a, b) => a + b, 0)
+  const pallets = weights.map((w, i) => Math.min(used[i].capacityPallets, Math.floor((w / sum) * target)))
+  for (let i = 0, left = target - pallets.reduce((a, b) => a + b, 0); left > 0; i = (i + 1) % used.length)
+    if (pallets[i] < used[i].capacityPallets) { pallets[i]++; left-- }
+  return used.map((l, i) => {
+    const p = seedProducts[(i * 5 + wi * 3) % seedProducts.length]
+    return { id: `${p.id}@${l.id}`, productId: p.id, locationId: l.id, quantity: pallets[i] * p.unitsPerPallet, updatedAt: '2026-12-10T09:00:00.000Z' }
+  })
+})

@@ -9,6 +9,9 @@ export const TABLES = {
   vehicles: { table: 'vehicles', pk: 'id' },
   drivers: { table: 'drivers', pk: 'id' },
   warehouses: { table: 'warehouses', pk: 'id' },
+  products: { table: 'products', pk: 'id' },
+  locations: { table: 'locations', pk: 'id' },
+  stock: { table: 'stock', pk: 'id' },
   customers: { table: 'customers', pk: 'id' },
   invoices: { table: 'invoices', pk: 'id' },
   rateCard: { table: 'rate_cards', pk: 'mode' },
@@ -20,8 +23,8 @@ export const TABLES = {
 }
 
 // Tables whose changes appear in the activity log (and their human labels).
-export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
-const SKIP_FIELDS = new Set(['events', 'orgId'])
+export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
+const SKIP_FIELDS = new Set(['events', 'orgId', 'updatedAt'])
 
 // Field-level differences between two states, one entry per changed record.
 export function diffStates(prev, next) {

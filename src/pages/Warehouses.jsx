@@ -7,11 +7,13 @@ import { can } from '../data/roles.js'
 import Modal from '../components/Modal.jsx'
 import Confirm from '../components/Confirm.jsx'
 import { WarehouseForm } from './FleetForms.jsx'
+import { isTracked, warehousePallets } from '../data/inventory.js'
 import { useT } from '../i18n/index.jsx'
 
 export default function Warehouses() {
   const { t } = useT()
-  const { warehouses, shipments, deleteWarehouse } = useData()
+  const data = useData()
+  const { warehouses, shipments, deleteWarehouse } = data
   const { user } = useAuth()
   const edit = can(user, 'warehouses:edit')
   const [form, setForm] = useState(null) // { initial? }
@@ -37,7 +39,10 @@ export default function Warehouses() {
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {warehouses.map((w) => {
-          const pct = w.capacityPallets ? Math.round((w.usedPallets / w.capacityPallets) * 100) : 0
+          const tracked = isTracked(data, w.id)
+          const used = warehousePallets(data, w)
+          const holdsStock = tracked && used > 0
+          const pct = w.capacityPallets ? Math.round((used / w.capacityPallets) * 100) : 0
           const inbound = shipments.filter((s) => s.destination === w.city && ['In transit', 'Delayed', 'Picked up'].includes(s.status))
           const outbound = shipments.filter((s) => s.origin === w.city && ['Pending', 'Picked up'].includes(s.status))
           const bar = pct >= 90 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-500' : 'bg-brand-500'
@@ -53,7 +58,8 @@ export default function Warehouses() {
                   {edit && (
                     <>
                       <button onClick={() => setForm({ initial: w })} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-ink" aria-label={t('Edit {name}', { name: w.name })}><Pencil size={15} /></button>
-                      <button onClick={() => setRemoving(w)} className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600" aria-label={t('Delete {name}', { name: w.name })}><Trash2 size={15} /></button>
+                      <button onClick={() => setRemoving(w)} disabled={holdsStock} title={holdsStock ? t("Holds stock: cannot delete") : undefined}
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400" aria-label={t('Delete {name}', { name: w.name })}><Trash2 size={15} /></button>
                     </>
                   )}
                 </div>
@@ -61,7 +67,7 @@ export default function Warehouses() {
 
               <div className="mt-5 flex items-baseline justify-between text-sm">
                 <span className="text-slate-500">{t("Utilization")}</span>
-                <span className="tabular font-medium text-ink">{pct}% <span className="font-normal text-slate-500">· {t('{used} / {cap} pallets', { used: w.usedPallets.toLocaleString(), cap: w.capacityPallets.toLocaleString() })}</span></span>
+                <span className="tabular font-medium text-ink">{pct}% <span className="font-normal text-slate-500">· {t('{used} / {cap} pallets', { used: used.toLocaleString(), cap: w.capacityPallets.toLocaleString() })}</span></span>
               </div>
               <div className="mt-2 h-2 rounded-full bg-slate-100"><div className={`h-2 rounded-full ${bar}`} style={{ width: `${pct}%` }} /></div>
 
@@ -79,7 +85,12 @@ export default function Warehouses() {
                   </div>
                 ))}
               </div>
-              {w.manager && <div className="mt-4 text-xs text-slate-500">{t('Manager: {name}', { name: w.manager })}</div>}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <span>{w.manager && t('Manager: {name}', { name: w.manager })}</span>
+                {tracked
+                  ? <Link to={`/inventory?warehouse=${w.id}`} className="font-medium text-brand-700 hover:underline">{t("Counted from stock · View stock")}</Link>
+                  : can(user, 'inventory:locations') && <Link to={`/inventory?tab=locations&warehouse=${w.id}`} className="font-medium text-brand-700 hover:underline">{t("Set up storage locations")}</Link>}
+              </div>
             </section>
           )
         })}

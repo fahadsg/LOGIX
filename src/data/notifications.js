@@ -1,5 +1,6 @@
 import { isOverdue } from './mock.js'
 import { can } from './roles.js'
+import { warehousePallets } from './inventory.js'
 
 // Derived from current data, so they're always in sync. "Read" state is kept per browser.
 export function buildNotifications(data, user) {
@@ -25,7 +26,7 @@ export function buildNotifications(data, user) {
   }
   if (can(user, 'warehouses')) {
     for (const w of data.warehouses)
-      if (w.usedPallets / w.capacityPallets >= 0.9)
+      if (w.capacityPallets && warehousePallets(data, w) / w.capacityPallets >= 0.9)
         out.push({ key: `full:${w.id}`, tone: 'warn', text: ['{name} is over 90% full', { name: w.name }], to: '/warehouses' })
   }
   const rank = { bad: 0, warn: 1, info: 2 }

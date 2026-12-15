@@ -100,6 +100,50 @@ create table warehouses (
   primary key (org_id, id)
 );
 
+-- ───────────────────────── inventory: products (per customer), storage locations, stock levels
+create table products (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  customer_id text not null,
+  sku text not null,
+  name text not null,
+  unit text not null default 'Carton' check (unit in ('Piece', 'Carton', 'Pallet')),
+  units_per_pallet int not null default 1 check (units_per_pallet >= 1),
+  weight_kg numeric check (weight_kg >= 0),
+  created_at timestamptz not null default now(),
+  primary key (org_id, id),
+  unique (org_id, customer_id, sku),
+  foreign key (org_id, customer_id) references customers(org_id, id)
+);
+
+-- id is '<warehouse>/<code>', e.g. 'WH-RUH/A-01'. Deleting a warehouse removes its empty locations;
+-- a location or product that still holds stock cannot be deleted (stock foreign keys).
+create table locations (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  warehouse_id text not null,
+  code text not null,
+  capacity_pallets int not null default 1 check (capacity_pallets >= 1),
+  primary key (org_id, id),
+  unique (org_id, warehouse_id, code),
+  foreign key (org_id, warehouse_id) references warehouses(org_id, id) on delete cascade
+);
+
+-- One row per product per location; id is '<product>@<location>'. Empty rows are deleted.
+create table stock (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  product_id text not null,
+  location_id text not null,
+  quantity int not null check (quantity >= 0),
+  updated_at timestamptz not null default now(),
+  primary key (org_id, id),
+  unique (org_id, product_id, location_id),
+  foreign key (org_id, product_id) references products(org_id, id),
+  foreign key (org_id, location_id) references locations(org_id, id)
+);
+create index stock_location_idx on stock(org_id, location_id);
+
 create table shipments (
   org_id uuid not null default my_org() references organizations(id) on delete cascade,
   id text not null,
@@ -187,7 +231,7 @@ begin
   if tg_op = 'UPDATE' then
     select jsonb_object_agg(k, jsonb_build_array(o -> k, n -> k)) into diff
       from jsonb_object_keys(n) k
-      where k not in ('events', 'org_id') and (o -> k) is distinct from (n -> k);
+      where k not in ('events', 'org_id', 'updated_at') and (o -> k) is distinct from (n -> k);
     if diff is null then return null; end if;
   end if;
   insert into audit_log (org_id, actor_id, actor_name, entity, entity_id, action, changes)
@@ -198,7 +242,8 @@ begin
     case tg_table_name when 'shipments' then 'shipment' when 'vehicles' then 'vehicle' when 'customers' then 'customer'
       when 'invoices' then 'invoice' when 'rate_cards' then 'rate' when 'profiles' then 'member'
       when 'organizations' then 'company' when 'invitations' then 'invitation'
-      when 'drivers' then 'driver' when 'warehouses' then 'warehouse' else tg_table_name end,
+      when 'drivers' then 'driver' when 'warehouses' then 'warehouse'
+      when 'products' then 'product' when 'locations' then 'location' when 'stock' then 'stock' else tg_table_name end,
     coalesce(r ->> 'id', r ->> 'mode'),
     tg_op,
     diff
@@ -207,7 +252,7 @@ begin
 end $$;
 
 do $$ declare t text; begin
-  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
+  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'products', 'locations', 'stock', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
     execute format('create trigger %I after insert or update or delete on %I for each row execute function log_change()', t || '_audit', t);
   end loop;
 end $$;
@@ -251,7 +296,7 @@ grant execute on function public.create_organization(text, text), public.accept_
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on
   organizations, profiles, customers, drivers, vehicles, warehouses,
-  shipments, invoices, rate_cards, invitations to authenticated;
+  shipments, invoices, rate_cards, invitations, products, locations, stock to authenticated;
 grant select on audit_log to authenticated;
 grant execute on function public.my_org(), public.my_role(), public.my_customer(),
   public.is_staff(), public.is_admin() to authenticated;
@@ -268,6 +313,9 @@ alter table invoices      enable row level security;
 alter table rate_cards    enable row level security;
 alter table invitations   enable row level security;
 alter table audit_log     enable row level security;
+alter table products    enable row level security;
+alter table locations   enable row level security;
+alter table stock       enable row level security;
 
 create policy "org read" on organizations for select using (id = my_org());
 create policy "org admin update" on organizations for update using (id = my_org() and is_admin()) with check (id = my_org());
@@ -308,3 +356,12 @@ create policy "rates admin" on rate_cards for all using (org_id = my_org() and i
 create policy "invitations admin" on invitations for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
 
 create policy "audit admin read" on audit_log for select using (org_id = my_org() and is_admin());
+
+-- inventory: staff run it; admins define locations; customers can read their own products and stock
+create policy "products read" on products for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
+create policy "products staff" on products for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
+create policy "locations read" on locations for select using (org_id = my_org() and is_staff());
+create policy "locations admin" on locations for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
+create policy "stock read" on stock for select using (org_id = my_org() and (is_staff() or exists (
+  select 1 from products p where p.org_id = stock.org_id and p.id = stock.product_id and p.customer_id = my_customer())));
+create policy "stock staff" on stock for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());

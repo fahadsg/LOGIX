@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useData } from '../data/store.jsx'
 import { CITIES, VEHICLE_TYPES } from '../data/mock.js'
+import { isTracked } from '../data/inventory.js'
 import Field, { FormButtons, inputClass as input } from '../components/Field.jsx'
 import { useT } from '../i18n/index.jsx'
 
@@ -99,7 +100,9 @@ export function DriverForm({ initial, onDone }) {
 
 export function WarehouseForm({ initial, onDone }) {
   const { t } = useT()
-  const { warehouses, saveWarehouse } = useData()
+  const data = useData()
+  const { warehouses, saveWarehouse } = data
+  const tracked = !!initial?.id && isTracked(data, initial.id) // pallets come from stock, not typed in
   const [f, setF] = useState(() => ({ name: '', city: CITIES[0], capacityPallets: 1000, usedPallets: 0, docks: 4, manager: '', ...initial }))
   const [err, setErr] = useState({})
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
@@ -111,7 +114,8 @@ export function WarehouseForm({ initial, onDone }) {
     if (!name) x.name = t('Name is required')
     else if (warehouses.some((w) => w.id !== f.id && w.name.toLowerCase() === name.toLowerCase())) x.name = t('A warehouse with this name exists')
     if (!(int(f.capacityPallets) > 0)) x.capacityPallets = t('Must be more than 0')
-    if (!(int(f.usedPallets) >= 0)) x.usedPallets = t('Must be 0 or more')
+    if (tracked) { /* counted from stock */ }
+    else if (!(int(f.usedPallets) >= 0)) x.usedPallets = t('Must be 0 or more')
     else if (int(f.usedPallets) > int(f.capacityPallets)) x.usedPallets = t('Cannot exceed capacity')
     if (!(int(f.docks) >= 0)) x.docks = t('Must be 0 or more')
     setErr(x)
@@ -131,7 +135,9 @@ export function WarehouseForm({ initial, onDone }) {
           <select className={input} value={f.city} onChange={set('city')}>{CITIES.map((c) => <option key={c} value={c}>{t(c)}</option>)}</select>
         </Field>
         <Field label={t("Capacity (pallets)")} error={err.capacityPallets}><input type="number" min="1" className={input} value={f.capacityPallets} onChange={set('capacityPallets')} /></Field>
-        <Field label={t("Pallets in use")} error={err.usedPallets}><input type="number" min="0" className={input} value={f.usedPallets} onChange={set('usedPallets')} /></Field>
+        <Field label={t("Pallets in use")} error={err.usedPallets} hint={tracked ? t("Counted from stock") : null}>
+          <input type="number" min="0" className={input} value={f.usedPallets} onChange={set('usedPallets')} disabled={tracked} />
+        </Field>
         <Field label={t("Loading docks")} error={err.docks}><input type="number" min="0" className={input} value={f.docks} onChange={set('docks')} /></Field>
         <Field label={t("Manager")}><input className={input} value={f.manager} onChange={set('manager')} /></Field>
       </div>

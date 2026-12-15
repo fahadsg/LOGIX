@@ -43,6 +43,22 @@
 - Driver and warehouse changes appear in the activity log
 - Database: vehicle delete policy, audit triggers on drivers/warehouses (`supabase/migrations/002_fleet_management.sql`)
 
+## Phase 6 — Warehouse 1: inventory ✅
+- **Products** per customer: SKU, unit (piece / carton / pallet), units per pallet, weight
+- **Storage locations** per warehouse (zone + bay, e.g. `A-01`), added in bulk, with pallet capacity
+- **Stock levels** per product and location: add, adjust (0 removes), move between locations or warehouses
+- Warehouses with locations count their pallets **from stock** automatically; others keep the typed number
+- Product page: stock per warehouse and location; activity log covers products, locations and stock
+- Rules in the database: no negative stock; a product, location or warehouse holding stock cannot be deleted
+- Roles: admin and dispatcher run stock and products; only admins define locations; customers can read their own (UI in phase 4)
+- Database: `supabase/migrations/003_inventory.sql`
+
+## Warehouse — next phases
+- **2. Receiving**: expected inbound (ASN), receive and count against it, put-away to a location, link to the inbound shipment
+- **3. Dispatch**: release orders, pick lists by location, pack and create the outbound shipment, FIFO / FEFO
+- **4. Customer portal & billing**: customers see stock and request releases; storage (pallet-day) and handling fees on invoices
+- **5. Operations**: cycle counts, barcode scanning with the phone camera, stock movement and slow-mover reports, low-stock and expiry alerts
+
 ## Not built yet (ideas for next phases)
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)
 - Real GPS positions on the live map (driver app or telematics integration)

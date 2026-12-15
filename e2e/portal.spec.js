@@ -149,3 +149,81 @@ test('admin manages vehicles, drivers and warehouses; dispatcher cannot', async 
   await expect(page.getByRole('button', { name: 'Add vehicle' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^Edit TRK/ })).toHaveCount(0)
 })
+
+test('inventory: locations, products and stock; warehouse pallets follow stock', async ({ page }) => {
+  await login(page, 'Admin')
+  // Jeddah has no locations yet: its pallets are typed in by hand.
+  await page.goto('/inventory?tab=locations&warehouse=WH-JED')
+  await expect(page.getByText('No storage locations in this warehouse')).toBeVisible()
+  await page.getByRole('button', { name: 'Add locations' }).click()
+  await page.getByLabel('Zone').fill('A')
+  await page.getByLabel('Number of bays').fill('3')
+  await page.getByLabel('Pallets per bay').fill('10')
+  await expect(page.getByText('3 new locations')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add locations' }).click()
+  await expect(page.locator('tbody tr')).toHaveCount(3)
+
+  await page.getByRole('button', { name: 'Products', exact: true }).click()
+  await page.getByRole('button', { name: 'Add product' }).click()
+  await page.getByLabel('Customer').selectOption({ label: 'Najd Foods' })
+  await page.getByLabel('SKU').fill('njf-test')
+  await page.getByLabel('Name').fill('Test crate')
+  await page.getByLabel('Units per pallet').fill('10')
+  await page.getByRole('button', { name: 'Save product' }).click()
+  await page.getByRole('link', { name: 'NJF-TEST' }).click()
+  await expect(page.getByText('This product is not in stock anywhere.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add stock' }).click()
+  await page.getByLabel('Warehouse').selectOption({ label: 'Jeddah Port DC' })
+  await page.getByLabel('Location').selectOption({ label: 'A-01' })
+  await page.getByLabel('Quantity to add').fill('95')
+  await expect(page.getByText('Location after this change: 10 / 10 pallets')).toBeVisible()
+  await page.getByRole('button', { name: 'Save stock' }).click()
+  await expect(page.getByRole('row', { name: /A-01/ })).toContainText('95')
+
+  await page.getByRole('button', { name: 'Move A-01' }).click()
+  await page.getByLabel('Location').selectOption({ label: 'A-02' })
+  await page.getByLabel('Quantity to move').fill('40')
+  await page.getByRole('button', { name: 'Move stock' }).click()
+  await expect(page.getByRole('row', { name: /A-01/ })).toContainText('55')
+  await expect(page.getByRole('row', { name: /A-02/ })).toContainText('40')
+
+  // Jeddah is now counted from stock: 6 + 4 pallets.
+  await page.goto('/warehouses')
+  const jed = page.locator('section', { has: page.getByRole('heading', { name: 'Jeddah Port DC' }) })
+  await expect(jed).toContainText('10 / 3,600 pallets')
+  await expect(jed.getByRole('button', { name: 'Delete Jeddah Port DC' })).toBeDisabled()
+
+  // Setting a quantity to 0 removes the row; then the product can be deleted.
+  await page.goto('/inventory?q=NJF-TEST')
+  for (const code of ['A-01', 'A-02']) {
+    await page.getByRole('button', { name: `Adjust NJF-TEST ${code}` }).click()
+    await page.getByLabel('Quantity', { exact: true }).fill('0')
+    await page.getByRole('button', { name: 'Save stock' }).click()
+  }
+  await expect(page.getByText('No stock matches.')).toBeVisible()
+  await page.getByRole('button', { name: 'Products', exact: true }).click()
+  await page.getByRole('button', { name: 'Delete NJF-TEST' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  await expect(page.getByText('No products match.')).toBeVisible()
+
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Activity' }).click()
+  await expect(page.getByText(/updated stock/).first()).toBeVisible()
+})
+
+test('dispatcher runs stock but not locations; customers have no inventory page', async ({ page }) => {
+  await login(page, 'Dispatcher')
+  await page.goto('/inventory')
+  await expect(page.locator('tbody tr').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add stock' })).toBeVisible()
+  await page.getByRole('button', { name: 'Locations', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Add locations' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Delete [A-D]-\d\d$/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('button', { name: /Sign out/ }).click()
+  await login(page, 'Customer')
+  await expect(page.getByRole('link', { name: 'Inventory' })).toHaveCount(0)
+  await page.goto('/inventory')
+  await expect(page).toHaveURL(/\/$/)
+})

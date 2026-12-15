@@ -33,6 +33,11 @@ select pg_temp.expect((select count(*) from vehicles) = 0, 'customer cannot see 
 select pg_temp.expect((select count(*) from invoices where customer_id <> 'CUS-003') = 0, 'customer sees only own invoices');
 select pg_temp.expect((select count(*) from customers) = 1, 'customer sees only own customer record');
 select pg_temp.expect((select count(*) from audit_log) = 0, 'customer cannot read activity log');
+select pg_temp.expect((select count(*) from products) > 0 and (select count(*) from products where customer_id <> 'CUS-003') = 0, 'customer sees only own products');
+select pg_temp.expect((select count(*) from stock s where not exists (select 1 from products p where p.id = s.product_id and p.customer_id = 'CUS-003')) = 0, 'customer sees only own stock');
+select pg_temp.expect((select count(*) from locations) = 0, 'customer cannot see storage locations');
+select pg_temp.expect(pg_temp.blocked($$update stock set quantity = 1$$), 'customer cannot change stock');
+select pg_temp.expect(pg_temp.blocked($$insert into products (id, customer_id, sku, name) values ('PRD-C1', 'CUS-003', 'X', 'X')$$), 'customer cannot add products');
 insert into shipments (id, customer_id, customer, origin, destination, mode, weight_kg) values ('SHP-T1', 'CUS-003', 'Gulf Pharma', 'Riyadh', 'Jeddah', 'Road', 10);
 select pg_temp.expect((select org_id from shipments where id = 'SHP-T1') = '00000000-0000-4000-8000-000000000001', 'booking gets org_id from default');
 select pg_temp.expect(pg_temp.blocked($$insert into shipments (id, customer_id, customer, origin, destination, status, mode, weight_kg) values ('SHP-T2','CUS-003','x','Riyadh','Jeddah','Delivered','Road',1)$$), 'customer cannot insert non-pending');
@@ -52,6 +57,14 @@ select pg_temp.expect(pg_temp.blocked($$insert into vehicles (id, plate, type, c
 select pg_temp.expect(pg_temp.blocked($$delete from vehicles where id = 'TRK-114'$$), 'dispatcher cannot delete vehicles');
 select pg_temp.expect(pg_temp.blocked($$update drivers set phone = '0'$$), 'dispatcher cannot edit drivers');
 select pg_temp.expect(pg_temp.blocked($$insert into warehouses (id, name, city, capacity_pallets) values ('WH-D1', 'X', 'Riyadh', 10)$$), 'dispatcher cannot add warehouses');
+select pg_temp.expect((select count(*) from stock) = 56, 'dispatcher sees all stock');
+insert into products (id, customer_id, sku, name, units_per_pallet) values ('PRD-D1', 'CUS-001', 'DSP-1', 'Dispatcher item', 10);
+insert into stock (id, product_id, location_id, quantity) values ('PRD-D1@WH-RUH/D-10', 'PRD-D1', 'WH-RUH/D-10', 25);
+select pg_temp.expect(not pg_temp.blocked($$update stock set quantity = 30 where id = 'PRD-D1@WH-RUH/D-10'$$), 'dispatcher can adjust stock');
+select pg_temp.expect(pg_temp.blocked($$insert into locations (id, warehouse_id, code) values ('WH-RUH/Z-01', 'WH-RUH', 'Z-01')$$), 'dispatcher cannot add locations');
+select pg_temp.expect(pg_temp.blocked($$delete from products where id = 'PRD-D1'$$), 'product with stock cannot be deleted');
+select pg_temp.expect(pg_temp.blocked($$insert into stock (id, product_id, location_id, quantity) values ('x', 'PRD-D1', 'WH-RUH/D-09', -1)$$), 'negative stock is rejected');
+select pg_temp.expect((select count(*) from audit_log where entity = 'stock' and entity_id = 'PRD-D1@WH-RUH/D-10') = 0, 'only admins read the log (dispatcher sees none)');
 
 -- ── admin
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
@@ -74,6 +87,12 @@ delete from drivers where id = 'DRV-T1';
 select pg_temp.expect((select driver_id from vehicles where id = 'TRK-T1') is null, 'deleting a driver unassigns their vehicle');
 select pg_temp.expect(not pg_temp.blocked($$delete from vehicles where id = 'TRK-T1'$$), 'admin can delete vehicles');
 select pg_temp.expect(not pg_temp.blocked($$delete from warehouses where id = 'WH-T1'$$), 'admin can delete warehouses');
+select pg_temp.expect((select count(*) from audit_log where entity = 'stock' and entity_id = 'PRD-D1@WH-RUH/D-10' and action = 'UPDATE' and changes ? 'quantity' and not changes ? 'updated_at') = 1, 'stock change logged without updated_at noise');
+insert into locations (id, warehouse_id, code) values ('WH-JED/A-01', 'WH-JED', 'A-01');
+select pg_temp.expect(pg_temp.blocked($$delete from locations where id = 'WH-RUH/D-10'$$), 'location with stock cannot be deleted');
+select pg_temp.expect(pg_temp.blocked($$delete from warehouses where id = 'WH-RUH'$$), 'warehouse with stock cannot be deleted');
+delete from warehouses where id = 'WH-JED';
+select pg_temp.expect((select count(*) from locations where warehouse_id = 'WH-JED') = 0, 'deleting a warehouse removes its empty locations');
 insert into invitations (email, role) values ('invited@demo.test', 'dispatcher'), ('unconfirmed@demo.test', 'admin');
 
 -- ── invitations
@@ -89,6 +108,7 @@ select pg_temp.expect(accept_invitation() is null, 'no invitation for rival');
 select create_organization('Rival Freight', 'Rival Owner');
 select pg_temp.expect((select count(*) from shipments) = 0, 'new org sees no other org shipments');
 select pg_temp.expect((select count(*) from customers) = 0, 'new org sees no other org customers');
+select pg_temp.expect((select count(*) from stock) = 0 and (select count(*) from products) = 0 and (select count(*) from locations) = 0, 'new org sees no other org inventory');
 select pg_temp.expect((select count(*) from organizations) = 1 and (select name from organizations) = 'Rival Freight', 'new org sees only itself');
 select pg_temp.expect((select count(*) from rate_cards) = 3, 'new org gets default rates');
 insert into customers (id, name) values ('CUS-001', 'Rival Customer');

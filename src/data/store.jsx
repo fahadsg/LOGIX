@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { loadAll, persist, resetDemo, seedState, diffStates } from './backend.js'
+import { stockId, locationId } from './inventory.js'
 import { timeline, buildInvoice } from './mock.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
@@ -15,6 +16,16 @@ const syncVehicles = (shipments, vehicles) =>
     const status = shipments.some((s) => s.vehicleId === v.id && s.status !== 'Delivered') ? 'On trip' : 'Available'
     return status === v.status ? v : { ...v, status }
   })
+
+// New stock list with the quantity at (product, location) changed by fn(current). Zero removes the row.
+function withQuantity(stock, productId, locId, fn) {
+  const id = stockId(productId, locId)
+  const prev = stock.find((s) => s.id === id)
+  const quantity = Math.max(0, Math.round(fn(prev?.quantity || 0)))
+  if (!quantity) return stock.filter((s) => s.id !== id)
+  const rec = { ...prev, id, productId, locationId: locId, quantity, updatedAt: new Date().toISOString() }
+  return prev ? stock.map((s) => (s.id === id ? rec : s)) : [...stock, rec]
+}
 
 const nextNumber = (list, prefix) =>
   `${prefix}-${Math.max(0, ...list.map((x) => Number(String(x.id).split('-')[1]) || 0)) + 1}`
@@ -81,6 +92,7 @@ export function DataProvider({ children }) {
     const shipments = mine(data.shipments)
     const isFree = (d, vehicleId, exceptShipmentId) =>
       !d.shipments.some((s) => s.vehicleId === vehicleId && s.id !== exceptShipmentId && s.status !== 'Delivered')
+    const ownProducts = new Set(mine(data.products || []).map((p) => p.id))
     const invoicedIds = new Set(data.invoices.flatMap((i) => i.shipmentIds))
 
     return {
@@ -91,6 +103,10 @@ export function DataProvider({ children }) {
       members: user?.role === 'admin' ? data.members : data.members.filter((m) => m.id === user?.id),
       auditLog: user?.role === 'admin' ? data.auditLog : [],
       organization: data.organizations[0] || {},
+      // Inventory: customers see only their own products and stock (as RLS does); locations are staff-only.
+      products: mine(data.products || []),
+      stock: user?.role === 'customer' ? (data.stock || []).filter((s) => ownProducts.has(s.productId)) : data.stock || [],
+      locations: user?.role === 'customer' ? [] : data.locations || [],
       saving,
       error,
       clearError: () => setError(null),
@@ -191,7 +207,44 @@ export function DataProvider({ children }) {
         })
         return ok ? id : null
       },
-      deleteWarehouse: (id) => commit((d) => ({ ...d, warehouses: d.warehouses.filter((w) => w.id !== id) })),
+      // Not while it holds stock. Its empty storage locations go with it (the database cascades the same way).
+      deleteWarehouse: (id) => commit((d) => {
+        const locs = new Set(d.locations.filter((l) => l.warehouseId === id).map((l) => l.id))
+        if (d.stock.some((s) => locs.has(s.locationId))) return d
+        return { ...d, warehouses: d.warehouses.filter((w) => w.id !== id), locations: d.locations.filter((l) => !locs.has(l.id)) }
+      }),
+
+      // ── inventory
+      async saveProduct(input) {
+        const id = input.id || nextNumber(data.products, 'PRD').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
+        const ok = await commit((d) => {
+          const prev = d.products.find((p) => p.id === id)
+          const rec = { ...prev, ...input, id, createdAt: prev?.createdAt || new Date().toISOString() }
+          return { ...d, products: prev ? d.products.map((p) => (p.id === id ? rec : p)) : [...d.products, rec] }
+        })
+        return ok ? id : null
+      },
+      deleteProduct: (id) => commit((d) => (d.stock.some((s) => s.productId === id) ? d : { ...d, products: d.products.filter((p) => p.id !== id) })),
+      // Adds the codes that don't exist yet in that warehouse; returns how many were added.
+      async addLocations(warehouseId, codes, capacityPallets) {
+        const have = new Set(data.locations.map((l) => l.id))
+        const rows = [...new Set(codes)].map((code) => ({ id: locationId(warehouseId, code), warehouseId, code, capacityPallets }))
+          .filter((l) => !have.has(l.id))
+        if (!rows.length) return 0
+        return (await commit((d) => ({ ...d, locations: [...d.locations, ...rows] }))) ? rows.length : null
+      },
+      updateLocation: (id, capacityPallets) => commit((d) => ({
+        ...d, locations: d.locations.map((l) => (l.id === id ? { ...l, capacityPallets } : l)),
+      })),
+      deleteLocation: (id) => commit((d) => (d.stock.some((s) => s.locationId === id) ? d : { ...d, locations: d.locations.filter((l) => l.id !== id) })),
+      // Sets the quantity of a product at a location (0 removes the row).
+      setStock: (productId, locId, quantity) => commit((d) => ({ ...d, stock: withQuantity(d.stock, productId, locId, () => quantity) })),
+      moveStock: (productId, fromLoc, toLoc, quantity) => commit((d) => {
+        const have = d.stock.find((s) => s.id === stockId(productId, fromLoc))?.quantity || 0
+        if (fromLoc === toLoc || !(quantity > 0) || quantity > have) return d
+        const out = withQuantity(d.stock, productId, fromLoc, (q) => q - quantity)
+        return { ...d, stock: withQuantity(out, productId, toLoc, (q) => q + quantity) }
+      }),
 
       async saveCustomer(input) {
         const id = input.id || nextNumber(data.customers, 'CUS').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)

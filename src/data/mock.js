@@ -1,5 +1,5 @@
 import { currentLocale } from '../i18n/locale.js'
-import { allocate, pickId } from './inventory.js'
+import { allocate, pickId, stockId } from './inventory.js'
 // Deterministic seed data. Used as-is in demo mode and exported to supabase/seed.sql.
 function rng(seed) {
   let s = seed
@@ -201,6 +201,11 @@ export const seedOrganization = {
 
 // ───────── inventory (warehouse phase 1)
 export const UNITS = ['Piece', 'Carton', 'Pallet']
+// EAN-13 from 12 digits (adds the check digit).
+function ean13(d12) {
+  const sum = [...d12].reduce((n, c, i) => n + Number(c) * (i % 2 ? 3 : 1), 0)
+  return d12 + ((10 - (sum % 10)) % 10)
+}
 export const seedProducts = [
   ['CUS-001', 'ANT-RICE-5', 'Basmati rice 5 kg', 'Carton', 60, 5.2],
   ['CUS-001', 'ANT-OIL-12', 'Sunflower oil 12×1 L', 'Carton', 80, 11],
@@ -216,6 +221,10 @@ export const seedProducts = [
   ['CUS-007', 'FAP-OIL-5W', 'Engine oil 5W-30 4×4 L', 'Carton', 72, 15],
 ].map(([customerId, sku, name, unit, unitsPerPallet, weightKg], i) => ({
   id: `PRD-${String(i + 1).padStart(3, '0')}`, customerId, sku, name, unit, unitsPerPallet, weightKg, createdAt: '2026-11-02T08:00:00.000Z',
+  barcode: ean13(`629100${String(1001 + i * 37).padStart(6, '0')}`),
+  // Medicines are kept by lot and expiry; a few products have reorder levels.
+  trackLots: customerId === 'CUS-003',
+  reorderLevel: { 'ANT-OIL-12': 32000, 'OEL-TV-55': 2000, 'FAP-OIL-5W': 500 }[sku] ?? null,
 }))
 
 // Riyadh and Doha track stock by location; the totals match their pallet counts above.
@@ -238,7 +247,10 @@ export const seedStock = Object.keys(LAYOUT).flatMap((wid, wi) => {
     if (pallets[i] < used[i].capacityPallets) { pallets[i]++; left-- }
   return used.map((l, i) => {
     const p = seedProducts[(i * 5 + wi * 3) % seedProducts.length]
-    return { id: `${p.id}@${l.id}`, productId: p.id, locationId: l.id, quantity: pallets[i] * p.unitsPerPallet, updatedAt: '2026-12-10T09:00:00.000Z' }
+    // Lot-tracked goods: one lot per location, expiring from 10 days ago (expired) to a year out.
+    const lot = p.trackLots ? `L26${String(10 + i).padStart(2, '0')}` : null
+    const expiresOn = p.trackLots ? new Date(TODAY.getTime() + [-10, 20, 75, 190, 365][Math.floor(i / 3) % 5] * day).toISOString().slice(0, 10) : null
+    return { id: stockId(p.id, l.id, lot), productId: p.id, locationId: l.id, lot, expiresOn, quantity: pallets[i] * p.unitsPerPallet, updatedAt: '2026-12-10T09:00:00.000Z' }
   })
 })
 
@@ -320,3 +332,27 @@ export const seedStorageDays = (() => {
     return { id: `${day}/${customerId}`, day, customerId, pallets: Math.round(pallets * (0.8 + 0.02 * ((i * 7 + ci * 3) % 10))) }
   }))
 })()
+
+// ───────── operations (warehouse phase 5)
+// Movement history that adds up to today's stock: each row was received 30–60 days ago; most
+// products shipped part of it since. TVs, tyres and towels haven't moved: they show as slow movers.
+const SLOW = new Set(['OEL-TV-55', 'FAP-TYR-17', 'DRC-TWL-01'])
+export const seedMovements = seedStock.flatMap((st, i) => {
+  const p = seedProducts.find((x) => x.id === st.productId)
+  const out = SLOW.has(p.sku) ? 0 : Math.round(st.quantity * (0.1 + (i % 4) * 0.05))
+  const at = (d) => new Date(TODAY.getTime() - d * day + (i % 9) * 3600000).toISOString()
+  const base = { productId: st.productId, locationId: st.locationId, lot: st.lot, actorId: null }
+  return [
+    { ...base, id: `MOV-S${i}-in`, at: at(30 + (i * 7) % 30), delta: st.quantity + out, reason: 'receipt', ref: null },
+    ...(out ? [{ ...base, id: `MOV-S${i}-out`, at: at(1 + (i * 5) % 20), delta: -out, reason: 'shipment', ref: null }] : []),
+  ]
+}).sort((a, b) => b.at.localeCompare(a.at))
+
+// An open cycle count of Doha zone A, half counted.
+export const COUNT_STATUSES = ['Open', 'Completed', 'Cancelled']
+const countStock = seedStock.filter((st) => st.locationId.startsWith('WH-DOH/A-')).sort((a, b) => a.locationId.localeCompare(b.locationId))
+export const seedCounts = [{ id: 'CNT-001', warehouseId: 'WH-DOH', zone: 'A', status: 'Open', notes: null, createdAt: new Date(TODAY.getTime() - 3600000).toISOString(), completedAt: null }]
+export const seedCountLines = countStock.map((st, i) => ({
+  id: `CNT-001/${i + 1}`, countId: 'CNT-001', locationId: st.locationId, productId: st.productId, lot: st.lot, expectedQty: st.quantity,
+  countedQty: i < countStock.length / 2 ? st.quantity - (i === 1 ? 6 : 0) : null,
+}))

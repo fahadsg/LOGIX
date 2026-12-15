@@ -4,10 +4,12 @@ import { Plus, Pencil, Trash2, ArrowRightLeft } from 'lucide-react'
 import { useData } from '../data/store.jsx'
 import { useAuth } from '../data/auth.jsx'
 import { can } from '../data/roles.js'
-import { locationPallets, palletsOf } from '../data/inventory.js'
+import { findProductByCode, locationPallets, palletsOf } from '../data/inventory.js'
 import Modal from '../components/Modal.jsx'
 import Confirm from '../components/Confirm.jsx'
 import IconButton from '../components/IconButton.jsx'
+import Lot from '../components/Lot.jsx'
+import ScanButton from '../components/Scanner.jsx'
 import { ProductForm, StockForm, MoveForm, LocationsForm, LocationEditForm } from './InventoryForms.jsx'
 import { useT } from '../i18n/index.jsx'
 
@@ -96,6 +98,12 @@ export default function Inventory() {
       {tab !== 'locations' && (
         <div className="flex flex-wrap gap-3">
           <input value={q} onChange={(e) => param('q', e.target.value)} placeholder={t("Search SKU, product or customer")} className={search} />
+          <ScanButton title={t("Find a product")} onCode={(code) => {
+            const p = findProductByCode(products, code)
+            if (!p) return { error: t('No product with code {code}', { code }) }
+            param('q', p.sku)
+            return `${p.sku} · ${p.name}`
+          }} />
           {tab === 'stock' && (
             <select value={wid} onChange={(e) => param('warehouse', e.target.value)} className={select} aria-label={t("Warehouse")}>
               <option value="">{t("All warehouses")}</option>
@@ -111,7 +119,7 @@ export default function Inventory() {
             <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className={th}>{t("Product")}</th><th className={th}>{t("Customer")}</th><th className={th}>{t("Warehouse")}</th>
-                <th className={th}>{t("Location")}</th><th className={`${th} text-end`}>{t("Quantity")}</th><th className={`${th} text-end`}>{t("Pallets")}</th><th className={th} />
+                <th className={th}>{t("Location")}</th><th className={th}>{t("Lot")}</th><th className={`${th} text-end`}>{t("Quantity")}</th><th className={`${th} text-end`}>{t("Pallets")}</th><th className={th} />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -124,6 +132,7 @@ export default function Inventory() {
                   <td className="px-4 py-3 text-slate-600"><bdi>{ix.customer.get(s.product.customerId)?.name || s.product.customerId}</bdi></td>
                   <td className="px-4 py-3 text-slate-600"><bdi>{ix.warehouse.get(s.location.warehouseId)?.name}</bdi></td>
                   <td className="px-4 py-3 font-medium text-ink"><bdi>{s.location.code}</bdi></td>
+                  <td className="px-4 py-3"><Lot lot={s.lot} expiresOn={s.expiresOn} /></td>
                   <td className="tabular px-4 py-3 text-end text-ink">{s.quantity.toLocaleString()} <span className="text-xs text-slate-500">{t(s.product.unit)}</span></td>
                   <td className="tabular px-4 py-3 text-end text-slate-600">{palletsOf(s.quantity, s.product).toLocaleString()}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-end">
@@ -133,7 +142,7 @@ export default function Inventory() {
                 </tr>
               ))}
               {!stockRows.length && (
-                <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">
+                <tr><td colSpan={8} className="px-4 py-12 text-center text-slate-500">
                   {stock.length ? t("No stock matches.") : t("No stock yet. Add products and storage locations, then add stock.")}
                 </td></tr>
               )}
@@ -158,7 +167,7 @@ export default function Inventory() {
                 return (
                   <tr key={p.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3"><Link to={`/inventory/products/${p.id}`} className="font-medium text-brand-700 hover:underline"><bdi>{p.sku}</bdi></Link></td>
-                    <td className="px-4 py-3 text-ink"><bdi>{p.name}</bdi></td>
+                    <td className="px-4 py-3 text-ink"><bdi>{p.name}</bdi>{p.barcode && <div className="text-xs text-slate-500"><bdi>{p.barcode}</bdi></div>}</td>
                     <td className="px-4 py-3 text-slate-600"><bdi>{ix.customer.get(p.customerId)?.name || p.customerId}</bdi></td>
                     <td className="px-4 py-3 text-slate-600">{t(p.unit)}</td>
                     <td className="tabular px-4 py-3 text-end text-slate-600">{p.unitsPerPallet.toLocaleString()}</td>
@@ -238,9 +247,9 @@ export default function Inventory() {
       )}
       {modal?.kind === 'stock' && <Modal title={t("Add stock")} onClose={close}><StockForm mode="add" onDone={close} /></Modal>}
       {modal?.kind === 'adjust' && (
-        <Modal title={t("Adjust stock")} onClose={close}><StockForm mode="set" productId={modal.row.productId} locationId={modal.row.locationId} onDone={close} /></Modal>
+        <Modal title={t("Adjust stock")} onClose={close}><StockForm mode="set" productId={modal.row.productId} locationId={modal.row.locationId} lot={modal.row.lot} onDone={close} /></Modal>
       )}
-      {modal?.kind === 'move' && <Modal title={t("Move stock")} onClose={close}><MoveForm productId={modal.row.productId} fromLoc={modal.row.locationId} onDone={close} /></Modal>}
+      {modal?.kind === 'move' && <Modal title={t("Move stock")} onClose={close}><MoveForm productId={modal.row.productId} fromLoc={modal.row.locationId} lot={modal.row.lot} onDone={close} /></Modal>}
       {modal?.kind === 'locations' && (
         <Modal title={t("Add locations")} onClose={close}>
           <LocationsForm warehouseId={locWarehouse} onDone={(w) => { close(); if (w) param('warehouse', w) }} />

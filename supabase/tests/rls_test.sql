@@ -63,6 +63,10 @@ select pg_temp.expect(pg_temp.blocked($$insert into storage_days (id, day, custo
 select pg_temp.expect(pg_temp.raises($$select record_storage_day()$$), 'customer cannot record storage');
 select pg_temp.expect(pg_temp.raises($$select record_storage_all()$$), 'users cannot record storage for every company');
 select pg_temp.expect(pg_temp.raises($$select record_storage('00000000-0000-4000-8000-000000000001', current_date)$$), 'users cannot call the internal storage function');
+-- operations
+select pg_temp.expect((select count(*) from movements m where not exists (select 1 from products p where p.id = m.product_id and p.customer_id = 'CUS-003')) = 0, 'customer sees only movements of own goods');
+select pg_temp.expect((select count(*) from counts) = 0 and pg_temp.raises($$select complete_count('CNT-001')$$), 'customer cannot see or complete counts');
+select pg_temp.expect(pg_temp.blocked($$insert into movements (product_id, location_id, delta, reason) values ('PRD-004', 'WH-RUH/A-04', 5, 'adjust')$$), 'customer cannot write movements');
 insert into shipments (id, customer_id, customer, origin, destination, mode, weight_kg) values ('SHP-T1', 'CUS-003', 'Gulf Pharma', 'Riyadh', 'Jeddah', 'Road', 10);
 select pg_temp.expect((select org_id from shipments where id = 'SHP-T1') = '00000000-0000-4000-8000-000000000001', 'booking gets org_id from default');
 select pg_temp.expect(pg_temp.blocked($$insert into shipments (id, customer_id, customer, origin, destination, status, mode, weight_kg) values ('SHP-T2','CUS-003','x','Riyadh','Jeddah','Delivered','Road',1)$$), 'customer cannot insert non-pending');
@@ -148,6 +152,32 @@ select pg_temp.expect((select count(*) from storage_days d join peak p using (cu
   and (select count(*) from storage_days where day = (now() at time zone 'Asia/Riyadh')::date) = (select count(*) from peak), 'recording again keeps the day''s peak, no duplicates');
 select pg_temp.expect((select count(*) from service_rates) = 3, 'staff see service rates');
 select pg_temp.expect(pg_temp.blocked($$update service_rates set rate = 9$$), 'dispatcher cannot change service rates');
+-- operations: lots and expiry
+select pg_temp.expect((select count(*) from movements where reason = 'receipt' and ref = 'RCV-002' and delta > 0) >= 1, 'completing a receipt records receipt movements');
+select pg_temp.expect((select coalesce(sum(delta), 0) from movements where reason = 'shipment' and ref = 'ORD-001') = -(select sum(picked_qty) from picks where line_id like 'ORD-001/%'), 'shipping records the picked units as movements');
+insert into products (id, customer_id, sku, name, units_per_pallet, track_lots, barcode) values ('PRD-L1', 'CUS-001', 'LOT-1', 'Lot item', 10, true, '6290000000017');
+select pg_temp.expect(pg_temp.blocked($$insert into products (id, customer_id, sku, name, barcode) values ('PRD-L2', 'CUS-001', 'LOT-2', 'Dup barcode', '6290000000017')$$), 'barcodes are unique');
+insert into receipts (id, customer_id, warehouse_id, status, expected_at) values ('RCV-L1', 'CUS-001', 'WH-RUH', 'Receiving', current_date);
+insert into receipt_lines (id, receipt_id, product_id, expected_qty, received_qty, location_id) values ('RCV-L1/1', 'RCV-L1', 'PRD-L1', 40, 40, 'WH-RUH/D-09');
+select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-L1')$$), 'lot-tracked goods need a lot number');
+update receipt_lines set lot = 'L1', expires_on = '2027-01-31' where id = 'RCV-L1/1';
+insert into receipt_lines (id, receipt_id, product_id, expected_qty, received_qty, location_id, lot, expires_on) values ('RCV-L1/2', 'RCV-L1', 'PRD-L1', 20, 20, 'WH-RUH/D-09', 'L2', '2027-03-31');
+select complete_receipt('RCV-L1');
+select pg_temp.expect((select quantity from stock where id = 'PRD-L1@WH-RUH/D-09#L1') = 40 and (select expires_on from stock where id = 'PRD-L1@WH-RUH/D-09#L1') = '2027-01-31'
+  and (select quantity from stock where id = 'PRD-L1@WH-RUH/D-09#L2') = 20, 'each lot is its own stock row, with its expiry');
+select pg_temp.expect(stock_key('P', 'WH/A-01', null) = 'P@WH/A-01' and stock_key('P', 'WH/A-01', 'X') = 'P@WH/A-01#X', 'stock keys');
+-- operations: cycle count
+insert into counts (id, warehouse_id, zone) values ('CNT-T1', 'WH-RUH', 'D-1');
+insert into count_lines (id, count_id, location_id, product_id, expected_qty) values ('CNT-T1/1', 'CNT-T1', 'WH-RUH/D-10', 'PRD-D1', 30);
+select pg_temp.expect(pg_temp.raises($$select complete_count('CNT-T1')$$), 'every line must be counted');
+update count_lines set counted_qty = 27 where id = 'CNT-T1/1';
+insert into count_lines (id, count_id, location_id, product_id, lot, expected_qty, counted_qty) values ('CNT-T1/2', 'CNT-T1', 'WH-RUH/D-10', 'PRD-L1', 'L1', 0, 4);
+select pg_temp.expect(pg_temp.blocked($$insert into count_lines (id, count_id, location_id, product_id, lot, counted_qty) values ('CNT-T1/3', 'CNT-T1', 'WH-RUH/D-10', 'PRD-L1', 'L1', 1)$$), 'one line per item in a count');
+select pg_temp.expect(complete_count('CNT-T1') = 2, 'completing a count applies the differences');
+select pg_temp.expect((select quantity from stock where id = 'PRD-D1@WH-RUH/D-10') = 27 and (select quantity from stock where id = 'PRD-L1@WH-RUH/D-10#L1') = 4, 'stock is set to the counted quantities');
+select pg_temp.expect((select string_agg(delta::text, ',' order by delta) from movements where reason = 'count' and ref = 'CNT-T1') = '-3,4', 'count differences are recorded as movements');
+select pg_temp.expect((select status from counts where id = 'CNT-T1') = 'Completed' and pg_temp.raises($$select complete_count('CNT-T1')$$), 'a count completes once');
+select pg_temp.expect(pg_temp.blocked($$update movements set delta = 1$$) and pg_temp.blocked($$delete from movements$$), 'movements cannot be changed or deleted');
 
 -- ── admin
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
@@ -175,7 +205,7 @@ delete from drivers where id = 'DRV-T1';
 select pg_temp.expect((select driver_id from vehicles where id = 'TRK-T1') is null, 'deleting a driver unassigns their vehicle');
 select pg_temp.expect(not pg_temp.blocked($$delete from vehicles where id = 'TRK-T1'$$), 'admin can delete vehicles');
 select pg_temp.expect(not pg_temp.blocked($$delete from warehouses where id = 'WH-T1'$$), 'admin can delete warehouses');
-select pg_temp.expect((select count(*) from audit_log where entity = 'stock' and entity_id = 'PRD-D1@WH-RUH/D-10' and action = 'UPDATE' and changes ? 'quantity' and not changes ? 'updated_at') = 1, 'stock change logged without updated_at noise');
+select pg_temp.expect((select count(*) from audit_log where entity = 'stock' and entity_id = 'PRD-D1@WH-RUH/D-10' and action = 'UPDATE' and changes ? 'quantity' and not changes ? 'updated_at') = 2, 'stock change logged without updated_at noise');
 select pg_temp.expect((select count(*) from audit_log where entity = 'receipt' and entity_id = 'RCV-002' and changes ? 'status') = 1, 'receipt completion is logged');
 select pg_temp.expect(pg_temp.raises($$delete from warehouses where id = 'WH-DOH'$$) or (select count(*) from warehouses where id = 'WH-DOH') = 1, 'warehouse with receipts is kept');
 insert into locations (id, warehouse_id, code) values ('WH-JED/A-01', 'WH-JED', 'A-01');
@@ -206,6 +236,8 @@ select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-T1', 'SHP-R1', '[]
 select pg_temp.expect((select count(*) from organizations) = 1 and (select name from organizations) = 'Rival Freight', 'new org sees only itself');
 select pg_temp.expect((select count(*) from rate_cards) = 3, 'new org gets default rates');
 select pg_temp.expect((select count(*) from service_rates) = 3, 'new org gets default service rates');
+select pg_temp.expect((select count(*) from movements) = 0 and (select count(*) from counts) = 0, 'new org sees no other org movements or counts');
+select pg_temp.expect(pg_temp.raises($$select complete_count('CNT-T1')$$), 'cannot complete another org count');
 select pg_temp.expect((select count(*) from storage_days) = 0 and record_storage_day() = 0, 'new org sees and records no other org storage');
 insert into customers (id, name) values ('CUS-001', 'Rival Customer');
 select pg_temp.expect((select count(*) from customers) = 1, 'same id CUS-001 allowed in another org');

@@ -110,11 +110,15 @@ create table products (
   unit text not null default 'Carton' check (unit in ('Piece', 'Carton', 'Pallet')),
   units_per_pallet int not null default 1 check (units_per_pallet >= 1),
   weight_kg numeric check (weight_kg >= 0),
+  barcode text,                         -- EAN/UPC printed on the goods; scanning finds the product
+  reorder_level int check (reorder_level >= 0),  -- alert when total stock falls to this
+  track_lots boolean not null default false,     -- stock kept by lot with an expiry date; picked first-expiry-first-out
   created_at timestamptz not null default now(),
   primary key (org_id, id),
   unique (org_id, customer_id, sku),
   foreign key (org_id, customer_id) references customers(org_id, id)
 );
+create unique index products_barcode_idx on products(org_id, barcode) where barcode is not null;
 
 -- id is '<warehouse>/<code>', e.g. 'WH-RUH/A-01'. Deleting a warehouse removes its empty locations;
 -- a location or product that still holds stock cannot be deleted (stock foreign keys).
@@ -135,10 +139,11 @@ create table stock (
   id text not null,
   product_id text not null,
   location_id text not null,
+  lot text check (lot <> ''),
+  expires_on date,
   quantity int not null check (quantity >= 0),
   updated_at timestamptz not null default now(),
-  primary key (org_id, id),
-  unique (org_id, product_id, location_id),
+  primary key (org_id, id),                -- id = stock_key(product, location, lot)
   foreign key (org_id, product_id) references products(org_id, id),
   foreign key (org_id, location_id) references locations(org_id, id)
 );
@@ -197,6 +202,8 @@ create table receipt_lines (
   received_qty int not null default 0 check (received_qty >= 0),
   damaged_qty int not null default 0 check (damaged_qty >= 0 and damaged_qty <= received_qty),
   location_id text,
+  lot text check (lot <> ''),
+  expires_on date,
   primary key (org_id, id),
   foreign key (org_id, receipt_id) references receipts(org_id, id) on delete cascade,
   foreign key (org_id, product_id) references products(org_id, id),
@@ -243,6 +250,7 @@ create table picks (
   id text not null,
   line_id text not null,
   location_id text not null,
+  lot text,
   quantity int not null check (quantity >= 1),
   picked_qty int not null default 0 check (picked_qty >= 0 and picked_qty <= quantity),
   primary key (org_id, id),
@@ -271,6 +279,55 @@ create table storage_days (
   unique (org_id, day, customer_id),
   foreign key (org_id, customer_id) references customers(org_id, id) on delete cascade
 );
+
+-- ───────────────────────── operations: stock movement ledger and cycle counts
+-- Every change to stock, with why (receipt, shipment, move, adjust, count) and the document it came from.
+-- Append-only. Product and location are kept as text so history survives deletions.
+create table movements (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null default gen_random_uuid()::text,
+  at timestamptz not null default now(),
+  product_id text not null,
+  location_id text not null,
+  lot text,
+  delta int not null check (delta <> 0),
+  reason text not null check (reason in ('receipt', 'shipment', 'move', 'adjust', 'count')),
+  ref text,
+  actor_id uuid default auth.uid(),
+  primary key (org_id, id)
+);
+create index movements_product_idx on movements(org_id, product_id, at);
+
+-- A count of part of a warehouse (all of it, or the locations whose code starts with `zone`).
+create table counts (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  warehouse_id text not null,
+  zone text,
+  status text not null default 'Open' check (status in ('Open', 'Completed', 'Cancelled')),
+  notes text,
+  created_at timestamptz not null default now(),
+  completed_at timestamptz,
+  primary key (org_id, id),
+  foreign key (org_id, warehouse_id) references warehouses(org_id, id)
+);
+
+-- One line per stock row expected in the counted locations; lines for goods found there can be added.
+create table count_lines (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,                     -- '<count>/<n>'
+  count_id text not null,
+  location_id text not null,
+  product_id text not null,
+  lot text,
+  expected_qty int not null default 0 check (expected_qty >= 0),
+  counted_qty int check (counted_qty >= 0),
+  primary key (org_id, id),
+  foreign key (org_id, count_id) references counts(org_id, id) on delete cascade,
+  foreign key (org_id, location_id) references locations(org_id, id),
+  foreign key (org_id, product_id) references products(org_id, id)
+);
+create unique index count_lines_item_idx on count_lines(org_id, count_id, location_id, product_id, coalesce(lot, ''));
 
 create table invoices (
   org_id uuid not null default my_org() references organizations(id) on delete cascade,
@@ -352,7 +409,7 @@ begin
       when 'organizations' then 'company' when 'invitations' then 'invitation'
       when 'drivers' then 'driver' when 'warehouses' then 'warehouse'
       when 'products' then 'product' when 'locations' then 'location' when 'stock' then 'stock'
-      when 'receipts' then 'receipt' when 'orders' then 'order' when 'service_rates' then 'rate' else tg_table_name end,
+      when 'receipts' then 'receipt' when 'orders' then 'order' when 'service_rates' then 'rate' when 'counts' then 'count' else tg_table_name end,
     coalesce(r ->> 'id', r ->> 'mode', r ->> 'code'),
     tg_op,
     diff
@@ -361,7 +418,7 @@ begin
 end $$;
 
 do $$ declare t text; begin
-  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'products', 'locations', 'stock', 'receipts', 'orders', 'customers', 'invoices', 'rate_cards', 'service_rates', 'profiles', 'organizations', 'invitations'] loop
+  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'products', 'locations', 'stock', 'receipts', 'orders', 'counts', 'customers', 'invoices', 'rate_cards', 'service_rates', 'profiles', 'organizations', 'invitations'] loop
     execute format('create trigger %I after insert or update or delete on %I for each row execute function log_change()', t || '_audit', t);
   end loop;
 end $$;
@@ -398,11 +455,15 @@ begin
   return p;
 end $$;
 
+-- Stock row id: '<product>@<location>', plus '#<lot>' for lot-tracked stock.
+create function public.stock_key(product text, location text, lot text) returns text
+  language sql immutable as $$ select product || '@' || location || coalesce('#' || lot, '') $$;
+
 -- Completes a receipt in one transaction: good quantities go into stock at their put-away
--- locations and the receipt is closed. Runs with the caller's rights, so RLS still applies.
+-- location (by lot, with expiry, for lot-tracked products), and the receipt closes.
 create function public.complete_receipt(receipt text) returns void
   language plpgsql set search_path = public as $$
-declare r receipts; l receipt_lines; good int;
+declare r receipts; l receipt_lines; good int; tracked boolean;
 begin
   if not is_staff() then raise exception 'Only staff can receive stock'; end if;
   select * into r from receipts where id = receipt and org_id = my_org() for update;
@@ -414,9 +475,14 @@ begin
     if l.location_id is null or not exists (select 1 from locations where id = l.location_id and org_id = r.org_id and warehouse_id = r.warehouse_id) then
       raise exception 'Choose a location in this warehouse for every received line';
     end if;
-    insert into stock (org_id, id, product_id, location_id, quantity, updated_at)
-      values (r.org_id, l.product_id || '@' || l.location_id, l.product_id, l.location_id, good, now())
-      on conflict (org_id, product_id, location_id) do update set quantity = stock.quantity + excluded.quantity, updated_at = now();
+    select track_lots into tracked from products where org_id = r.org_id and id = l.product_id;
+    if tracked and l.lot is null then raise exception 'Enter the lot number for %', l.product_id; end if;
+    insert into stock (org_id, id, product_id, location_id, lot, expires_on, quantity, updated_at)
+      values (r.org_id, stock_key(l.product_id, l.location_id, l.lot), l.product_id, l.location_id, l.lot, l.expires_on, good, now())
+      on conflict (org_id, id) do update set quantity = stock.quantity + excluded.quantity,
+        expires_on = coalesce(stock.expires_on, excluded.expires_on), updated_at = now();
+    insert into movements (org_id, product_id, location_id, lot, delta, reason, ref)
+      values (r.org_id, l.product_id, l.location_id, l.lot, good, 'receipt', r.id);
   end loop;
   update receipts set status = 'Completed', completed_at = now() where id = r.id and org_id = r.org_id;
 end $$;
@@ -433,11 +499,13 @@ begin
   if o.status <> 'Picking' then raise exception 'Order % is not being picked', p_order; end if;
   select coalesce(sum(p.picked_qty), 0) into n from picks p join order_lines l on l.org_id = p.org_id and l.id = p.line_id where l.order_id = o.id and p.org_id = o.org_id;
   if n = 0 then raise exception 'Nothing has been picked'; end if;
-  for pk in select p.picked_qty, p.location_id, l.product_id from picks p join order_lines l on l.org_id = p.org_id and l.id = p.line_id
+  for pk in select p.picked_qty, p.location_id, p.lot, l.product_id from picks p join order_lines l on l.org_id = p.org_id and l.id = p.line_id
             where l.order_id = o.id and p.org_id = o.org_id and p.picked_qty > 0 loop
     update stock set quantity = quantity - pk.picked_qty, updated_at = now()
-      where org_id = o.org_id and product_id = pk.product_id and location_id = pk.location_id and quantity >= pk.picked_qty;
+      where org_id = o.org_id and id = stock_key(pk.product_id, pk.location_id, pk.lot) and quantity >= pk.picked_qty;
     if not found then raise exception 'Not enough stock of % at %', pk.product_id, pk.location_id; end if;
+    insert into movements (org_id, product_id, location_id, lot, delta, reason, ref)
+      values (o.org_id, pk.product_id, pk.location_id, pk.lot, -pk.picked_qty, 'shipment', o.id);
   end loop;
   delete from stock where org_id = o.org_id and quantity = 0;
   select coalesce(sum(p.picked_qty * coalesce(pr.weight_kg, 0)), 0), sum(p.picked_qty) into w, pcs
@@ -448,6 +516,39 @@ begin
     from customers c, warehouses wh where c.org_id = o.org_id and c.id = o.customer_id and wh.org_id = o.org_id and wh.id = o.warehouse_id;
   update orders set status = 'Shipped', shipment_id = p_shipment, shipped_at = now() where org_id = o.org_id and id = o.id;
   return p_shipment;
+end $$;
+
+-- Completes a cycle count in one transaction: every line must be counted; stock is set to the
+-- counted quantities and each difference is recorded as a 'count' movement.
+create function public.complete_count(p_count text) returns int
+  language plpgsql set search_path = public as $$
+declare c counts; l count_lines; have int; k text; changed int := 0; exp date;
+begin
+  if not is_staff() then raise exception 'Only staff can complete counts'; end if;
+  select * into c from counts where id = p_count and org_id = my_org() for update;
+  if not found then raise exception 'Count % not found', p_count; end if;
+  if c.status <> 'Open' then raise exception 'Count % is already %', p_count, lower(c.status); end if;
+  if exists (select 1 from count_lines where org_id = c.org_id and count_id = c.id and counted_qty is null) then
+    raise exception 'Count every line first';
+  end if;
+  for l in select * from count_lines where org_id = c.org_id and count_id = c.id loop
+    k := stock_key(l.product_id, l.location_id, l.lot);
+    select quantity, expires_on into have, exp from stock where org_id = c.org_id and id = k for update;
+    have := coalesce(have, 0);
+    continue when have = l.counted_qty;
+    if l.counted_qty = 0 then
+      delete from stock where org_id = c.org_id and id = k;
+    else
+      insert into stock (org_id, id, product_id, location_id, lot, expires_on, quantity, updated_at)
+        values (c.org_id, k, l.product_id, l.location_id, l.lot, exp, l.counted_qty, now())
+        on conflict (org_id, id) do update set quantity = excluded.quantity, updated_at = now();
+    end if;
+    insert into movements (org_id, product_id, location_id, lot, delta, reason, ref)
+      values (c.org_id, l.product_id, l.location_id, l.lot, l.counted_qty - have, 'count', c.id);
+    changed := changed + 1;
+  end loop;
+  update counts set status = 'Completed', completed_at = now() where org_id = c.org_id and id = c.id;
+  return changed;
 end $$;
 
 -- Records the pallets each customer holds today (keeps the day's peak). Billing charges storage per pallet-day.
@@ -487,7 +588,7 @@ create function public.my_warehouses() returns setof text
 
 revoke execute on function public.log_change() from public;
 grant execute on function public.create_organization(text, text), public.accept_invitation(), public.complete_receipt(text),
-  public.ship_order(text, text, jsonb, timestamptz) to authenticated;
+  public.ship_order(text, text, jsonb, timestamptz), public.complete_count(text), public.stock_key(text, text, text) to authenticated;
 
 -- ───────────────────────── table privileges (newer Supabase projects grant none by default)
 -- Signed-in users get table access; RLS below decides which rows. anon gets nothing.
@@ -508,6 +609,8 @@ end $$;
 grant execute on function public.record_storage_day(), public.my_warehouses() to authenticated;
 grant select, insert, update, delete on service_rates to authenticated;
 grant select on storage_days to authenticated;
+grant select, insert on movements to authenticated;
+grant select, insert, update, delete on counts, count_lines to authenticated;
 grant execute on function public.my_org(), public.my_role(), public.my_customer(),
   public.is_staff(), public.is_admin() to authenticated;
 
@@ -533,6 +636,9 @@ alter table order_lines   enable row level security;
 alter table picks         enable row level security;
 alter table service_rates enable row level security;
 alter table storage_days  enable row level security;
+alter table movements     enable row level security;
+alter table counts        enable row level security;
+alter table count_lines   enable row level security;
 
 create policy "org read" on organizations for select using (id = my_org());
 create policy "org admin update" on organizations for update using (id = my_org() and is_admin()) with check (id = my_org());
@@ -615,6 +721,13 @@ create policy "warehouses customer read" on warehouses for select using (org_id 
 create policy "service rates read" on service_rates for select using (org_id = my_org() and is_staff());
 create policy "service rates admin" on service_rates for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
 create policy "storage days read" on storage_days for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
+
+-- operations: staff record movements (never change them); customers read the history of their goods
+create policy "movements read" on movements for select using (org_id = my_org() and (is_staff() or exists (
+  select 1 from products p where p.org_id = movements.org_id and p.id = movements.product_id and p.customer_id = my_customer())));
+create policy "movements staff insert" on movements for insert with check (org_id = my_org() and is_staff());
+create policy "counts staff" on counts for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
+create policy "count lines staff" on count_lines for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 
 -- Nightly storage snapshot at 23:50 Riyadh time, if pg_cron can be enabled (Supabase: yes). Otherwise the
 -- portal records the day whenever staff open it.

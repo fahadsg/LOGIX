@@ -22,17 +22,21 @@ export const TABLES = {
   orders: { table: 'orders', pk: 'id' },
   orderLines: { table: 'order_lines', pk: 'id' },
   picks: { table: 'picks', pk: 'id' },
+  counts: { table: 'counts', pk: 'id' },
+  countLines: { table: 'count_lines', pk: 'id' },
   invoices: { table: 'invoices', pk: 'id' },
   rateCard: { table: 'rate_cards', pk: 'mode' },
   serviceRates: { table: 'service_rates', pk: 'code' },
   // Recorded by a database function, never written by the client.
   storageDays: { table: 'storage_days', pk: 'id', readOnly: true, order: 'day', limit: 5000 },
   // Written by a database trigger in Supabase mode, never by the client.
+  // Append-only ledger: the client only ever adds rows (newest first, a recent window is loaded).
+  movements: { table: 'movements', pk: 'id', order: 'at', limit: 5000 },
   auditLog: { table: 'audit_log', pk: 'id', readOnly: true, order: 'at', limit: 300 },
 }
 
 // Tables whose changes appear in the activity log (and their human labels).
-export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', receipts: 'receipt', orders: 'order', customers: 'customer', invoices: 'invoice', rateCard: 'rate', serviceRates: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
+export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', receipts: 'receipt', orders: 'order', counts: 'count', customers: 'customer', invoices: 'invoice', rateCard: 'rate', serviceRates: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
 const SKIP_FIELDS = new Set(['events', 'orgId', 'updatedAt'])
 
 // Field-level differences between two states, one entry per changed record.

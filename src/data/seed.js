@@ -1,6 +1,7 @@
 import {
   seedShipments, seedVehicles, seedDrivers, seedWarehouses, seedCustomers, seedInvoices, seedRateCard, seedOrganization, seedProducts, seedLocations, seedStock, seedReceipts, seedReceiptLines,
   seedOrders, seedOrderLines, seedPicks, SERVICE_RATE_DEFAULTS, seedStorageDays,
+  seedMovements, seedCounts, seedCountLines,
 } from './mock.js'
 
 // Demo-mode team. In Supabase these are rows in public.profiles.
@@ -28,6 +29,7 @@ export function seedState() {
     products: seedProducts, locations: seedLocations, stock: seedStock, receipts: seedReceipts, receiptLines: seedReceiptLines,
     orders: seedOrders, orderLines: seedOrderLines, picks: seedPicks,
     serviceRates: SERVICE_RATE_DEFAULTS, storageDays: seedStorageDays,
+    movements: seedMovements, counts: seedCounts, countLines: seedCountLines,
     organizations: [seedOrganization], members: seedMembers, invitations: [], auditLog: [],
   }
 }

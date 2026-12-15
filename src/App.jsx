@@ -23,6 +23,9 @@ const ProductDetail = lazy(() => import('./pages/ProductDetail.jsx'))
 const Receiving = lazy(() => import('./pages/Receiving.jsx'))
 const ReceiptForm = lazy(() => import('./pages/ReceiptForm.jsx'))
 const ReceiptDetail = lazy(() => import('./pages/ReceiptDetail.jsx'))
+const Counts = lazy(() => import('./pages/Counts.jsx'))
+const CountDetail = lazy(() => import('./pages/CountDetail.jsx'))
+const Reports = lazy(() => import('./pages/Reports.jsx'))
 const MyStock = lazy(() => import('./pages/MyStock.jsx'))
 const Orders = lazy(() => import('./pages/Orders.jsx'))
 const OrderForm = lazy(() => import('./pages/OrderForm.jsx'))
@@ -63,6 +66,9 @@ export default function App() {
         <Route path="receiving/new" element={<Allow perm="inventory"><ReceiptForm /></Allow>} />
         <Route path="receiving/:id" element={<Allow perm="inventory"><ReceiptDetail key="detail" /></Allow>} />
         <Route path="receiving/:id/edit" element={<Allow perm="inventory"><ReceiptForm key="edit" /></Allow>} />
+        <Route path="counts" element={<Allow perm="inventory"><Counts /></Allow>} />
+        <Route path="counts/:id" element={<Allow perm="inventory"><CountDetail /></Allow>} />
+        <Route path="reports" element={<Allow perm="inventory"><Reports /></Allow>} />
         <Route path="stock" element={<Allow perm="stock:own"><MyStock /></Allow>} />
         <Route path="orders" element={<Allow perm="orders"><Orders /></Allow>} />
         <Route path="orders/new" element={<Allow perm="orders"><OrderForm /></Allow>} />

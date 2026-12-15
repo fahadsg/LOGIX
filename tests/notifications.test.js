@@ -23,8 +23,16 @@ describe('notifications', () => {
     const list = buildNotifications(own, customer)
     expect(kinds(list).has('service')).toBe(false)
     expect(kinds(list).has('full')).toBe(false)
-    const ids = new Set(own.shipments.map((s) => s.id).concat(own.invoices.map((i) => i.id)))
+    const ids = new Set(own.shipments.map((s) => s.id).concat(own.invoices.map((i) => i.id), data.products.filter((p) => p.customerId === 'CUS-003').map((p) => p.id)))
     for (const n of list) expect(ids.has(n.key.split(':')[1])).toBe(true)
+  })
+
+  it('warns staff about expired and expiring lots and low stock, once per product', () => {
+    const list = buildNotifications(data, admin)
+    expect(kinds(list).has('expired')).toBe(true)
+    expect(kinds(list).has('low')).toBe(true)
+    const expired = list.filter((n) => n.key.startsWith('expired:')).map((n) => n.key.split(':')[1])
+    expect(new Set(expired).size).toBe(expired.length)
   })
 
   it('puts the most serious first', () => {

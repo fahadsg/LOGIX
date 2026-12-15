@@ -11,7 +11,7 @@ const isInt = (v, min) => Number.isInteger(num(v)) && num(v) >= min
 export function ProductForm({ initial, onDone }) {
   const { t } = useT()
   const { products, customers, saveProduct } = useData()
-  const [f, setF] = useState(() => ({ customerId: customers[0]?.id || '', sku: '', name: '', unit: 'Carton', unitsPerPallet: 1, weightKg: '', ...initial }))
+  const [f, setF] = useState(() => ({ customerId: customers[0]?.id || '', sku: '', name: '', unit: 'Carton', unitsPerPallet: 1, weightKg: '', barcode: '', reorderLevel: '', trackLots: false, ...initial }))
   const [err, setErr] = useState({})
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
@@ -25,11 +25,15 @@ export function ProductForm({ initial, onDone }) {
     if (!f.name.trim()) x.name = t('Name is required')
     if (!isInt(f.unitsPerPallet, 1)) x.unitsPerPallet = t('Whole number, 1 or more')
     if (f.weightKg !== '' && f.weightKg != null && !(num(f.weightKg) >= 0)) x.weightKg = t('Must be 0 or more')
+    const barcode = (f.barcode || '').trim() || null
+    if (barcode && products.some((p) => p.id !== f.id && p.barcode === barcode)) x.barcode = t('Another product has this barcode')
+    if (f.reorderLevel !== '' && f.reorderLevel != null && !isInt(f.reorderLevel, 0)) x.reorderLevel = t('Whole number, 0 or more')
     setErr(x)
     if (Object.keys(x).length) return
     const id = await saveProduct({
       ...f, sku, name: f.name.trim(), unitsPerPallet: num(f.unitsPerPallet),
       weightKg: f.weightKg === '' || f.weightKg == null ? null : num(f.weightKg),
+      barcode, reorderLevel: f.reorderLevel === '' || f.reorderLevel == null ? null : num(f.reorderLevel), trackLots: !!f.trackLots,
     })
     if (id) onDone(id)
   }
@@ -50,7 +54,13 @@ export function ProductForm({ initial, onDone }) {
         </Field>
         <Field label={t("Units per pallet")} error={err.unitsPerPallet}><input type="number" min="1" className={input} value={f.unitsPerPallet} onChange={set('unitsPerPallet')} /></Field>
         <Field label={t("Weight per unit (kg)")} error={err.weightKg}><input type="number" min="0" step="0.1" className={input} value={f.weightKg ?? ''} onChange={set('weightKg')} /></Field>
+        <Field label={t("Barcode")} error={err.barcode} hint={t("EAN or UPC on the goods, for scanning")}><input className={input} value={f.barcode ?? ''} onChange={set('barcode')} dir="ltr" inputMode="numeric" /></Field>
+        <Field label={t("Reorder level")} error={err.reorderLevel} hint={t("Alert when stock falls to this")}><input type="number" min="0" className={input} value={f.reorderLevel ?? ''} onChange={set('reorderLevel')} /></Field>
       </div>
+      <label className="flex items-start gap-2 text-sm text-slate-700">
+        <input type="checkbox" className="mt-0.5" checked={!!f.trackLots} onChange={(e) => setF({ ...f, trackLots: e.target.checked })} />
+        <span><span className="font-medium">{t("Track lots and expiry dates")}</span><span className="block text-xs text-slate-500">{t("Each receipt needs a lot number; orders are picked first-expiry-first-out.")}</span></span>
+      </label>
       <FormButtons onCancel={() => onDone(null)} saveLabel={t("Save product")} cancelLabel={t("Cancel")} />
     </form>
   )
@@ -97,13 +107,16 @@ function FillHint({ locId, extraPallets }) {
 }
 
 // mode 'add': choose product and location, quantity is added. mode 'set': fixed row, quantity replaces (0 removes).
-export function StockForm({ mode, productId: fixedProduct, locationId: fixedLoc, onDone }) {
+export function StockForm({ mode, productId: fixedProduct, locationId: fixedLoc, lot: fixedLot, onDone }) {
   const { t } = useT()
   const data = useData()
   const { products, stock, setStock } = data
   const [productId, setProductId] = useState(fixedProduct || products[0]?.id || '')
   const [loc, setLoc] = useState(fixedLoc || '')
-  const current = stock.find((s) => s.id === stockId(productId, loc))?.quantity || 0
+  const [lot, setLot] = useState(fixedLot || '')
+  const [expiresOn, setExpiresOn] = useState('')
+  const lotKey = lot.trim() || null
+  const current = stock.find((s) => s.id === stockId(productId, loc, lotKey))?.quantity || 0
   const [qty, setQty] = useState(mode === 'set' ? current : '')
   const [err, setErr] = useState({})
   const product = products.find((p) => p.id === productId)
@@ -116,9 +129,10 @@ export function StockForm({ mode, productId: fixedProduct, locationId: fixedLoc,
     if (!productId) x.productId = t('Choose a product')
     if (!loc) x.loc = t('Choose a location')
     if (!isInt(qty, mode === 'set' ? 0 : 1)) x.qty = mode === 'set' ? t('Whole number, 0 or more') : t('Whole number, 1 or more')
+    if (mode === 'add' && product?.trackLots && !lotKey) x.lot = t('Enter the lot number')
     setErr(x)
     if (Object.keys(x).length) return
-    if (await setStock(productId, loc, result)) onDone(true)
+    if (await setStock(productId, loc, result, lotKey, expiresOn || null)) onDone(true)
   }
 
   return (
@@ -132,6 +146,13 @@ export function StockForm({ mode, productId: fixedProduct, locationId: fixedLoc,
       {fixedLoc
         ? <div className="text-sm text-slate-600">{t("Location")}: <span className="font-medium text-ink">{data.locations.find((l) => l.id === fixedLoc)?.code}</span></div>
         : <LocationPicker value={loc} onChange={setLoc} error={err.loc} />}
+      {fixedLot && <div className="text-sm text-slate-600">{t("Lot")}: <bdi className="font-medium text-ink">{fixedLot}</bdi></div>}
+      {mode === 'add' && product?.trackLots && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t("Lot")} error={err.lot}><input className={input} value={lot} onChange={(e) => setLot(e.target.value)} dir="ltr" /></Field>
+          <Field label={t("Expiry date")}><input type="date" className={input} value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} /></Field>
+        </div>
+      )}
       <Field label={mode === 'set' ? t("Quantity") : t("Quantity to add")} error={err.qty}>
         <input type="number" min="0" className={input} value={qty} onChange={(e) => setQty(e.target.value)} autoFocus={mode === 'set' || !!fixedProduct} />
       </Field>
@@ -143,10 +164,10 @@ export function StockForm({ mode, productId: fixedProduct, locationId: fixedLoc,
   )
 }
 
-export function MoveForm({ productId, fromLoc, onDone }) {
+export function MoveForm({ productId, fromLoc, lot = null, onDone }) {
   const { t } = useT()
   const { products, stock, locations, moveStock } = useData()
-  const have = stock.find((s) => s.id === stockId(productId, fromLoc))?.quantity || 0
+  const have = stock.find((s) => s.id === stockId(productId, fromLoc, lot))?.quantity || 0
   const product = products.find((p) => p.id === productId)
   const [to, setTo] = useState('')
   const [qty, setQty] = useState(have)
@@ -159,14 +180,14 @@ export function MoveForm({ productId, fromLoc, onDone }) {
     if (!isInt(qty, 1) || num(qty) > have) x.qty = t('Between 1 and {n}', { n: have })
     setErr(x)
     if (Object.keys(x).length) return
-    if (await moveStock(productId, fromLoc, to, num(qty))) onDone(true)
+    if (await moveStock(productId, fromLoc, to, num(qty), lot)) onDone(true)
   }
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
       <div className="text-sm text-slate-600">
         <span className="font-medium text-ink">{product?.sku}</span> · {product?.name}
-        <div>{t('From {code} ({n} in stock)', { code: locations.find((l) => l.id === fromLoc)?.code, n: have.toLocaleString() })}</div>
+        <div>{t('From {code} ({n} in stock)', { code: locations.find((l) => l.id === fromLoc)?.code, n: have.toLocaleString() })}{lot && <> · {t("Lot")} <bdi>{lot}</bdi></>}</div>
       </div>
       <LocationPicker value={to} onChange={setTo} exclude={fromLoc} error={err.to} defaultWarehouse={locations.find((l) => l.id === fromLoc)?.warehouseId} />
       <Field label={t("Quantity to move")} error={err.qty}><input type="number" min="1" max={have} className={input} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>

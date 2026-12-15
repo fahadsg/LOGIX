@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Pencil, Wand2, CheckCheck } from 'lucide-react'
 import { useData } from '../data/store.jsx'
-import { goodQty, isReceiptOverdue, locationPallets, OPEN_RECEIPT, palletsOf, suggestLocation } from '../data/inventory.js'
+import { findProductByCode, goodQty, isReceiptOverdue, locationPallets, OPEN_RECEIPT, palletsOf, suggestLocation } from '../data/inventory.js'
+import ScanButton from '../components/Scanner.jsx'
+import Lot from '../components/Lot.jsx'
 import { fmtDateTime, fmtDay } from '../data/mock.js'
 import ReceiptBadge from '../components/ReceiptBadge.jsx'
 import Confirm from '../components/Confirm.jsx'
@@ -26,7 +28,7 @@ export default function ReceiptDetail() {
   const { receipts, receiptLines, products, locations, customers, warehouses, saveCount, completeReceipt, cancelReceipt } = data
   const r = receipts.find((x) => x.id === id)
   const saved = receiptLines.filter((l) => l.receiptId === id)
-  const [edits, setEdits] = useState(() => Object.fromEntries(saved.map((l) => [l.id, { receivedQty: l.receivedQty, damagedQty: l.damagedQty, locationId: l.locationId || '' }])))
+  const [edits, setEdits] = useState(() => Object.fromEntries(saved.map((l) => [l.id, { receivedQty: l.receivedQty, damagedQty: l.damagedQty, locationId: l.locationId || '', lot: l.lot || '', expiresOn: l.expiresOn || '' }])))
   const [err, setErr] = useState({})
   const [confirm, setConfirm] = useState(null)
   const [notice, setNotice] = useState(null)
@@ -46,7 +48,17 @@ export default function ReceiptDetail() {
   const setEdit = (lid, k, v) => { setEdits({ ...edits, [lid]: { ...edits[lid], [k]: v } }); setNotice(null) }
   const name = (list, x) => list.find((y) => y.id === x)?.name || x
 
-  const asEdits = () => lines.map((l) => ({ id: l.id, receivedQty: toInt(l.receivedQty), damagedQty: toInt(l.damagedQty), locationId: l.locationId || null }))
+  const asEdits = () => lines.map((l) => ({ id: l.id, receivedQty: toInt(l.receivedQty), damagedQty: toInt(l.damagedQty), locationId: l.locationId || null, lot: l.lot || null, expiresOn: l.expiresOn || null }))
+  const lotted = lines.some((l) => product(l.productId)?.trackLots)
+  // Scanning a product's barcode counts one more unit on its line.
+  const scan = (code) => {
+    const p = findProductByCode(products, code)
+    const l = p && lines.find((x) => x.productId === p.id)
+    if (!l) return { error: p ? t('{sku} is not on this receipt', { sku: p.sku }) : t('No product with code {code}', { code }) }
+    const n = toInt(l.receivedQty) + 1
+    setEdit(l.id, 'receivedQty', n)
+    return t('{sku}: {n} received', { sku: p.sku, n })
+  }
   const validate = (forCompletion) => {
     const x = {}
     for (const l of lines) {
@@ -55,6 +67,7 @@ export default function ReceiptDetail() {
       if (!Number.isInteger(dmg) || dmg < 0) x[`d${l.id}`] = t('Whole number, 0 or more')
       else if (dmg > rec) x[`d${l.id}`] = t('More than received')
       if (forCompletion && rec - dmg > 0 && !l.locationId) x[`l${l.id}`] = t('Choose a location')
+      if (forCompletion && rec - dmg > 0 && product(l.productId)?.trackLots && !String(l.lot || '').trim()) x[`lot${l.id}`] = t('Enter the lot number')
     }
     if (forCompletion && !lines.some((l) => toInt(l.receivedQty) > 0)) x.all = t('Enter the received quantities first')
     setErr(x)
@@ -139,6 +152,7 @@ export default function ReceiptDetail() {
         {open && (
           <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
             <h2 className="me-auto text-sm font-semibold text-ink">{t("Count and put away")}</h2>
+            <ScanButton title={t("Scan received goods")} onCode={scan} />
             <button onClick={receiveAll} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"><CheckCheck size={14} /> {t("Received as expected")}</button>
             <button onClick={suggest} disabled={!whLocations.length} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Wand2 size={14} /> {t("Suggest locations")}</button>
           </div>
@@ -147,7 +161,7 @@ export default function ReceiptDetail() {
           <table className="w-full min-w-[900px] text-start text-sm">
             <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                {[t('Product'), t('Expected'), t('Received'), t('Damaged'), t('Into stock'), t('Difference'), t('Put-away location')].map((h, i) => (
+                {[t('Product'), t('Expected'), t('Received'), t('Damaged'), t('Into stock'), t('Difference'), t('Put-away location'), ...(lotted ? [t('Lot and expiry')] : [])].map((h, i) => (
                   <th key={i} className={`px-4 py-3 font-medium ${i >= 1 && i <= 4 ? 'text-end' : ''}`}>{h}</th>
                 ))}
               </tr>
@@ -190,6 +204,19 @@ export default function ReceiptDetail() {
                       )}
                       {err[`l${l.id}`] && <div className="mt-1 text-xs text-rose-600">{err[`l${l.id}`]}</div>}
                     </td>
+                    {lotted && (
+                      <td className="px-4 py-3">
+                        {!p?.trackLots ? <span className="text-slate-400">—</span> : open ? (
+                          <div className="space-y-1">
+                            <input value={l.lot || ''} onChange={(e) => setEdit(l.id, 'lot', e.target.value)} placeholder={t("Lot")} dir="ltr" aria-label={t('Lot for {sku}', { sku: p?.sku })}
+                              className="w-32 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm" />
+                            <input type="date" value={l.expiresOn || ''} onChange={(e) => setEdit(l.id, 'expiresOn', e.target.value)} aria-label={t('Expiry for {sku}', { sku: p?.sku })}
+                              className="block w-32 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm" />
+                          </div>
+                        ) : <Lot lot={l.lot} expiresOn={l.expiresOn} />}
+                        {err[`lot${l.id}`] && <div className="mt-1 text-xs text-rose-600">{err[`lot${l.id}`]}</div>}
+                      </td>
+                    )}
                   </tr>
                 )
               })}

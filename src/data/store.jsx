@@ -4,6 +4,7 @@ import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickI
 import { unbilledServices, dayBefore } from './billing.js'
 import { timeline, buildInvoice, setCurrency } from './mock.js'
 import { activeInvoices, buildCreditNote, newUuid } from './zatca.js'
+import { planDay, retrySlot, settingsOf, attemptsOn, localDay, nextDay, minutesAfterStart, OPEN_DELIVERY, STANDARD_DISTRICTS } from './lastmile.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
 import { useT } from '../i18n/index.jsx'
@@ -231,6 +232,8 @@ export function DataProvider({ children }) {
       warehouses: isCustomer ? data.warehouses.filter((w) => ownWarehouses.has(w.id)) : data.warehouses,
       serviceRates: isCustomer ? [] : data.serviceRates || [],
       storageDays: mine(data.storageDays || []),
+      districts: data.districts || [],
+      deliveries: mine(data.deliveries || []),
       billable,
       saving,
       error,
@@ -663,6 +666,108 @@ export function DataProvider({ children }) {
           return n && (n.baseFee !== r.baseFee || n.perKg !== r.perKg) ? { ...r, baseFee: n.baseFee, perKg: n.perKg } : r
         }),
       })),
+
+      // ── last-mile delivery
+      // items: [{ shipmentId?, reference?, customerId, city, districtId, address, recipient, phone }]
+      addDeliveries: (items) => commit((d) => {
+        if (!items.length) return d
+        const base = Math.max(0, ...(d.deliveries || []).map((x) => Number(String(x.id).split('-')[1]) || 0))
+        const stampId = Math.floor(Date.now() / 1000) % 1e8
+        const added = items.map((x, i) => ({
+          shipmentId: null, reference: null, address: '', recipient: '', phone: '', ...x,
+          id: isDemo ? `DLV-${String(base + i + 1).padStart(5, '0')}` : `DLV-${stampId}${String(i).padStart(3, '0')}`,
+          day: null, driverId: null, seq: null, status: 'Pending', attempts: [], nextAttemptAt: null, deliveredAt: null,
+          createdAt: new Date().toISOString(),
+        }))
+        return { ...d, deliveries: [...(d.deliveries || []), ...added] }
+      }),
+
+      // Plans a city's day: every open stop due by `day` (not yet attempted today) goes to one of `driverIds`.
+      // Stops waiting for a second visit keep their driver. Returns the plan (routes and unplanned stops).
+      async planDeliveries({ city, day, driverIds, now = new Date() }) {
+        const d = dataRef.current
+        const settings = settingsOf(d.organizations[0])
+        const startMin = day === localDay(now.toISOString()) ? Math.max(0, minutesAfterStart(now, settings.startTime)) : 0
+        const due = (x) => x.city === city && ['Pending', 'Assigned'].includes(x.status) && (!x.day || x.day <= day)
+        const open = (d.deliveries || []).filter(due)
+        const plan = planDay({ city, districts: d.districts || [], deliveries: open, history: d.deliveries || [], drivers: driverIds, settings, startMin })
+        const assigned = new Map()
+        plan.routes.forEach((r) => r.stops.forEach((st, i) => assigned.set(st.id, { driverId: r.driverId, seq: i + 1 })))
+        const ok = await commit((x) => ({
+          ...x,
+          deliveries: x.deliveries.map((dl) => {
+            if (!due(dl)) return dl
+            const a = assigned.get(dl.id)
+            const next = a ? { ...dl, day, status: 'Assigned', driverId: a.driverId, seq: a.seq } : { ...dl, status: 'Pending', driverId: null, seq: null }
+            return next.status === dl.status && next.driverId === dl.driverId && next.seq === dl.seq && next.day === dl.day ? dl : next
+          }),
+        }))
+        return ok === false ? null : plan
+      },
+
+      // The driver's result at the door. 'no_answer': come back the same day after the waiting time, where it
+      // fits in the driver's remaining route; after the last allowed attempt (or if it no longer fits) the stop
+      // moves to the next day. Returns 'delivered' | 'retry' | 'tomorrow'.
+      async deliveryResult(id, result, now = new Date()) {
+        const d = dataRef.current
+        const dl = (d.deliveries || []).find((x) => x.id === id)
+        if (!dl || !['Assigned', 'NoAnswer'].includes(dl.status)) return null
+        const settings = settingsOf(d.organizations[0])
+        const at = now.toISOString()
+        const attempt = { at, result, driverId: dl.driverId }
+        const today = localDay(at)
+        let outcome = 'delivered'
+        const ok = await commit((x) => {
+          let deliveries = x.deliveries
+          let shipments = x.shipments
+          if (result === 'delivered') {
+            deliveries = deliveries.map((y) => (y.id === id ? { ...y, status: 'Delivered', deliveredAt: at, nextAttemptAt: null, attempts: [...(y.attempts || []), attempt] } : y))
+            if (dl.shipmentId) {
+              shipments = shipments.map((s) => (s.id === dl.shipmentId && s.status !== 'Delivered'
+                ? { ...s, status: 'Delivered', events: timeline('Delivered', new Date(s.createdAt), s.origin, s.destination) } : s))
+            }
+            return { ...x, deliveries, shipments, vehicles: syncVehicles(shipments, x.vehicles) }
+          }
+          const tries = attemptsOn(dl, today).length + 1
+          const remaining = deliveries.filter((y) => y.id !== id && y.driverId === dl.driverId && y.day === dl.day && ['Assigned', 'NoAnswer'].includes(y.status))
+            .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+          const nowMin = minutesAfterStart(now, settings.startTime)
+          const slot = tries < settings.maxAttempts
+            ? retrySlot({ city: dl.city, districts: x.districts || [], history: deliveries, remaining, stop: dl, from: dl.districtId, nowMin, notBeforeMin: nowMin + settings.retryMinutes, settings })
+            : -1
+          if (slot < 0) {
+            outcome = 'tomorrow'
+            deliveries = deliveries.map((y) => (y.id === id
+              ? { ...y, status: 'Pending', day: nextDay(dl.day || today), driverId: null, seq: null, nextAttemptAt: null, attempts: [...(y.attempts || []), attempt] } : y))
+          } else {
+            outcome = 'retry'
+            const order = [...remaining.slice(0, slot).map((y) => y.id), id, ...remaining.slice(slot).map((y) => y.id)]
+            const seqOf = new Map(order.map((rid, i) => [rid, i + 1]))
+            deliveries = deliveries.map((y) => {
+              if (y.id === id) return { ...y, status: 'NoAnswer', seq: seqOf.get(id), nextAttemptAt: new Date(now.getTime() + settings.retryMinutes * 60000).toISOString(), attempts: [...(y.attempts || []), attempt] }
+              return seqOf.has(y.id) && seqOf.get(y.id) !== y.seq ? { ...y, seq: seqOf.get(y.id) } : y
+            })
+          }
+          return { ...x, deliveries }
+        })
+        return ok === false ? null : outcome
+      },
+
+      cancelDelivery: (id) => commit((d) => ({
+        ...d, deliveries: d.deliveries.map((x) => (x.id === id && OPEN_DELIVERY.includes(x.status) ? { ...x, status: 'Cancelled', driverId: null, seq: null } : x)),
+      })),
+      setDeliveryDistrict: (id, districtId) => commit((d) => ({
+        ...d, deliveries: d.deliveries.map((x) => (x.id === id && x.districtId !== districtId ? { ...x, districtId: districtId || null } : x)),
+      })),
+      saveDistrict: (id, fields) => commit((d) => ({
+        ...d, districts: d.districts.map((x) => (x.id === id ? { ...x, ...fields } : x)),
+      })),
+      // For a new company: the standard districts of Riyadh, Jeddah and Dammam (approximate centre points).
+      addStandardDistricts: () => commit((d) => {
+        const have = new Set((d.districts || []).map((x) => x.id))
+        const add = STANDARD_DISTRICTS.filter((x) => !have.has(x.id)).map((x) => ({ ...x }))
+        return add.length ? { ...d, districts: [...(d.districts || []), ...add] } : d
+      }),
 
       saveOrganization: (fields) => commit((d) => ({
         ...d, organizations: d.organizations.map((o, i) => (i === 0 ? { ...o, ...fields } : o)),

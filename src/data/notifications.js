@@ -13,6 +13,14 @@ export function buildNotifications(data, user) {
     if (staff && s.status === 'Pending' && s.mode === 'Road' && !s.vehicleId)
       out.push({ key: `assign:${s.id}`, tone: 'info', text: ['{id} needs a vehicle', { id: s.id }], to: `/shipments/${s.id}` })
   }
+  // Last-mile: second visits that are due (staff) and doors where nobody answered (customers).
+  for (const d of data.deliveries || []) {
+    const last = (d.attempts || []).at(-1)
+    if (staff && d.status === 'NoAnswer' && d.nextAttemptAt && new Date(d.nextAttemptAt) <= new Date())
+      out.push({ key: `retry:${d.id}:${d.nextAttemptAt}`, tone: 'warn', text: ['Second visit due for {id}', { id: d.id }], to: `/deliveries/route/${d.driverId}?city=${d.city}&day=${d.day}` })
+    if (!staff && user.role === 'customer' && last?.result === 'no_answer' && ['NoAnswer', 'Pending'].includes(d.status))
+      out.push({ key: `noanswer:${d.id}:${last.at}`, tone: 'warn', text: ['Nobody answered the door for {id}; we will try again', { id: d.shipmentId || d.reference }], to: d.shipmentId ? `/shipments/${d.shipmentId}` : '/' })
+  }
   if (can(user, 'billing')) {
     for (const i of data.invoices) {
       if (isOverdue(i)) out.push({ key: `overdue:${i.id}`, tone: 'bad', text: ['Invoice {id} is overdue', { id: i.id }], to: `/billing/${i.id}` })

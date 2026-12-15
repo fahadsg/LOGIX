@@ -24,6 +24,8 @@ export const TABLES = {
   picks: { table: 'picks', pk: 'id' },
   counts: { table: 'counts', pk: 'id' },
   countLines: { table: 'count_lines', pk: 'id' },
+  districts: { table: 'districts', pk: 'id' },
+  deliveries: { table: 'deliveries', pk: 'id', order: 'created_at', limit: 5000 },
   invoices: { table: 'invoices', pk: 'id' },
   rateCard: { table: 'rate_cards', pk: 'mode' },
   serviceRates: { table: 'service_rates', pk: 'code' },
@@ -65,7 +67,7 @@ export function diffStates(prev, next) {
 
 const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
 const camel = (k) => k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
-const NUMERIC = new Set(['weightKg', 'valueUsd', 'subtotal', 'vat', 'total', 'baseFee', 'perKg', 'rating', 'rate'])
+const NUMERIC = new Set(['weightKg', 'valueUsd', 'subtotal', 'vat', 'total', 'baseFee', 'perKg', 'rating', 'rate', 'lat', 'lng'])
 const mapKeys = (o, f) => Object.fromEntries(Object.entries(o).map(([k, v]) => [f(k), v]))
 export const toRow = (o) => mapKeys(o, snake)
 export const fromRow = (o) => {
@@ -76,7 +78,7 @@ export const fromRow = (o) => {
   return x
 }
 
-export const LOCAL_KEY = 'logix:data:v5'
+export const LOCAL_KEY = 'logix:data:v6'
 
 export async function loadAll() {
   if (isDemo) {

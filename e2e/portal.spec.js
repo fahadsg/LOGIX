@@ -533,3 +533,63 @@ test('the portal opens in Arabic by default and remembers English', async ({ bro
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
 })
 
+
+test('last-mile: plan routes, no answer comes back the same day, then moves to the next day', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-15T09:00:00') })
+  await login(page, 'Dispatcher')
+  await page.getByRole('link', { name: 'Last-mile delivery' }).click()
+  await page.goto('/deliveries?city=Riyadh&day=2026-12-15')
+  const toPlan = page.getByRole('table', { name: 'Stops to plan' })
+  await expect(toPlan.locator('tbody tr').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Plan routes' }).click()
+  await expect(page.getByRole('status')).toContainText(/Planned \d+ stops for 3 drivers/)
+  await expect(toPlan).toContainText('Every stop is on a route.')
+
+  await page.getByRole('link', { name: 'Open route sheet' }).first().click()
+  const first = page.getByRole('list', { name: 'Stops' }).getByRole('listitem').first()
+  const id = await first.getAttribute('aria-label')
+  await first.getByRole('button', { name: 'No answer' }).click()
+  await expect(page.getByRole('status')).toContainText(`No answer at ${id}: back on the route after 11:00`)
+  const again = page.getByRole('listitem', { name: id })
+  await expect(again).toContainText('Second visit after 11:00')
+  await expect(again).toContainText('No answer, coming back')
+
+  // Two hours later the driver is back; still nobody: the stop moves to the next day (2 visits a day).
+  await page.clock.setFixedTime(new Date('2026-12-15T11:15:00'))
+  await again.getByRole('button', { name: 'No answer' }).click()
+  await expect(page.getByRole('status')).toContainText(`No answer at ${id}: moved to the next day.`)
+  await expect(page.getByRole('listitem', { name: id })).toHaveCount(0)
+
+  const next = page.getByRole('list', { name: 'Stops' }).getByRole('listitem').first()
+  const nextId = await next.getAttribute('aria-label')
+  await next.getByRole('button', { name: 'Delivered' }).click()
+  await expect(page.getByRole('status')).toContainText(`${nextId} delivered.`)
+  await expect(page.getByRole('heading', { name: 'Delivered' })).toBeVisible()
+
+  await page.goto('/deliveries?city=Riyadh&day=2026-12-16')
+  await expect(page.getByRole('table', { name: 'Stops to plan' }).getByRole('row', { name: new RegExp(id) })).toContainText('Moved to next day')
+})
+
+test('last-mile: districts by ease, access changes, and shipments added as stops', async ({ page }) => {
+  await login(page, 'Admin')
+  await page.goto('/deliveries?city=Jeddah&tab=districts')
+  const table = page.getByRole('table', { name: 'Districts' })
+  await expect(table.getByRole('row', { name: /Al Balad/ })).toContainText('Hard')
+  const access = page.getByLabel('Access for Al Safa')
+  await access.selectOption('hard')
+  await expect(access).toHaveValue('hard')
+  await page.getByLabel('Wait before a second visit (minutes)').fill('90')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+
+  await page.goto('/deliveries?city=Jeddah&day=2026-12-20')
+  await page.getByRole('button', { name: 'Add shipments' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add shipments to deliver' })
+  const first = dialog.getByRole('listitem').first()
+  const sid = (await first.innerText()).match(/SHP-\d+/)[0]
+  await dialog.getByLabel(`District for ${sid}`).selectOption({ label: 'Al Rawdah' })
+  await dialog.getByRole('button', { name: 'Add 1 stops' }).click()
+  await expect(page.getByRole('table', { name: 'Stops to plan' }).getByRole('row', { name: new RegExp(sid) })).toBeVisible()
+  await page.goto(`/shipments/${sid}`)
+  await expect(page.getByRole('region', { name: 'Delivery to the door' })).toContainText('Al Rawdah')
+})

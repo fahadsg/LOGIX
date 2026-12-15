@@ -33,6 +33,9 @@ select pg_temp.expect((select count(*) from shipments where customer_id <> 'CUS-
 select pg_temp.expect((select count(*) from shipments) > 0, 'customer sees some shipments');
 select pg_temp.expect((select count(*) from vehicles) = 0, 'customer cannot see vehicles');
 select pg_temp.expect((select count(*) from invoices where customer_id <> 'CUS-003') = 0, 'customer sees only own invoices');
+select pg_temp.expect((select count(*) from deliveries) > 0 and (select count(*) from deliveries where customer_id <> 'CUS-003') = 0, 'customer sees only own deliveries');
+select pg_temp.expect(pg_temp.blocked($$update deliveries set status = 'Delivered'$$), 'customer cannot change deliveries');
+select pg_temp.expect((select count(*) from districts) > 0 and pg_temp.blocked($$update districts set access = 'easy'$$), 'customer can read districts but not change them');
 select pg_temp.expect((select count(*) from customers) = 1, 'customer sees only own customer record');
 select pg_temp.expect((select count(*) from audit_log) = 0, 'customer cannot read activity log');
 select pg_temp.expect((select count(*) from products) > 0 and (select count(*) from products where customer_id <> 'CUS-003') = 0, 'customer sees only own products');
@@ -79,6 +82,13 @@ select pg_temp.expect(pg_temp.blocked($$update profiles set role = 'admin'$$), '
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000d');
 select pg_temp.expect((select count(*) from vehicles) = 14, 'dispatcher sees fleet');
 select pg_temp.expect((select count(*) from invoices) = 0, 'dispatcher cannot see invoices');
+select pg_temp.expect((select count(*) from deliveries where customer_id <> 'CUS-003') > 0, 'dispatcher sees all deliveries');
+select pg_temp.expect(not pg_temp.blocked($$update districts set access = 'hard' where id = 'RUH-OLAYA'$$), 'dispatcher can set district access');
+insert into deliveries (id, customer_id, city, district_id, reference) values ('DLV-T1', 'CUS-003', 'Riyadh', 'RUH-OLAYA', 'PCL-T1');
+select pg_temp.expect(pg_temp.raises($$update deliveries set status = 'Assigned' where id = 'DLV-T1'$$), 'a stop on a route needs a driver and a day');
+select pg_temp.expect(not pg_temp.blocked($$update deliveries set status = 'NoAnswer', driver_id = 'DRV-001', day = current_date, next_attempt_at = now() + interval '2 hours',
+  attempts = '[{"at": "2026-12-15T09:00:00Z", "result": "no_answer", "driverId": "DRV-001"}]' where id = 'DLV-T1'$$), 'dispatcher records a visit with no answer');
+select pg_temp.expect((select jsonb_array_length(attempts) from deliveries where id = 'DLV-T1') = 1, 'visits are kept on the stop');
 select pg_temp.expect(pg_temp.raises($$select credit_invoice('INV-2026101', 'CN-D1', gen_random_uuid(), 99, now(), 'x')$$), 'dispatcher cannot issue credit notes');
 select pg_temp.expect(not pg_temp.blocked($$update vehicles set status = 'Available' where id = 'TRK-113'$$), 'dispatcher can update vehicles');
 select pg_temp.expect(pg_temp.blocked($$update customers set city = 'X'$$), 'dispatcher cannot edit customers');
@@ -257,6 +267,7 @@ select pg_temp.expect((select count(*) from organizations) = 1 and (select name 
 select pg_temp.expect((select count(*) from rate_cards) = 3, 'new org gets default rates');
 select pg_temp.expect((select count(*) from service_rates) = 3, 'new org gets default service rates');
 select pg_temp.expect((select count(*) from movements) = 0 and (select count(*) from counts) = 0, 'new org sees no other org movements or counts');
+select pg_temp.expect((select count(*) from deliveries) = 0 and (select count(*) from districts) = 0, 'new org sees no other org deliveries or districts');
 select pg_temp.expect(pg_temp.raises($$select complete_count('CNT-T1')$$), 'cannot complete another org count');
 select pg_temp.expect((select count(*) from storage_days) = 0 and record_storage_day() = 0, 'new org sees and records no other org storage');
 insert into customers (id, name) values ('CUS-001', 'Rival Customer');

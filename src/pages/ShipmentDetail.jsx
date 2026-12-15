@@ -1,6 +1,8 @@
+import { DeliveryBadge } from '../components/DeliveryBadge.jsx'
+import { useDistrictName } from '../i18n/useDistrictName.js'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Pencil, Truck } from 'lucide-react'
-import { fmtDate, STATUSES } from '../data/mock.js'
+import { fmtDate, fmtDay, fmtDateTime, STATUSES } from '../data/mock.js'
 import { useData } from '../data/store.jsx'
 import { useAuth } from '../data/auth.jsx'
 import { can } from '../data/roles.js'
@@ -14,7 +16,8 @@ const select = 'w-full rounded-md border border-slate-200 bg-white px-3 py-2 tex
 export default function ShipmentDetail() {
   const { t } = useT()
   const { id } = useParams()
-  const { getShipment, vehicles, drivers, setStatus, assignVehicle, isVehicleFree } = useData()
+  const { getShipment, vehicles, drivers, setStatus, assignVehicle, isVehicleFree, deliveries, districts } = useData()
+  const dn = useDistrictName()
   const { user } = useAuth()
   const s = getShipment(id)
 
@@ -60,6 +63,21 @@ export default function ShipmentDetail() {
         </section>
 
         <div className="space-y-4 lg:col-span-2">
+          {deliveries.filter((d) => d.shipmentId === s.id && d.status !== 'Cancelled').map((d) => (
+            <section key={d.id} aria-label={t('Delivery to the door')} className="rounded-lg border border-slate-200 bg-white p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-ink">{t('Delivery to the door')}</h2>
+                <DeliveryBadge delivery={d} />
+              </div>
+              <div className="mt-2 text-sm text-slate-600">{t(d.city)} · {dn(districts.find((x) => x.id === d.districtId))}{d.day && <> · {fmtDay(d.day)}</>}</div>
+              {(d.attempts || []).length > 0 && (
+                <ul className="mt-2 space-y-0.5 text-xs text-slate-500">
+                  {d.attempts.map((a) => <li key={a.at}>{fmtDateTime(a.at)} · {t(`attempt:${a.result}`)}</li>)}
+                </ul>
+              )}
+              {d.status === 'NoAnswer' && d.nextAttemptAt && <p className="mt-2 text-xs font-medium text-amber-800">{t('Nobody answered. The driver comes back after {time} today.', { time: new Date(d.nextAttemptAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</p>}
+            </section>
+          ))}
           {dispatch && <section className="rounded-lg border border-slate-200 bg-white p-5">
             <h2 className="mb-4 text-sm font-semibold text-ink">{t("Dispatch")}</h2>
             <label htmlFor="dispatch-status" className="block text-xs text-slate-500">{t("Status")}</label>

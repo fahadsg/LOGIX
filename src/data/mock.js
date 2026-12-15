@@ -143,9 +143,11 @@ export const shipmentCharge = (s, rates) => {
   const r = rates.find((x) => x.mode === s.mode) || { baseFee: 0, perKg: 0 }
   return Math.round((Number(r.baseFee) + Number(r.perKg) * Number(s.weightKg)) * 100) / 100
 }
-export const buildInvoice = ({ id, customer, shipments, rates, issuedAt }) => {
+// services: warehouse charges from unbilledServices() (billing.js), optional.
+export const buildInvoice = ({ id, customer, shipments, rates, issuedAt, services }) => {
   const lineAmounts = Object.fromEntries(shipments.map((s) => [s.id, shipmentCharge(s, rates)]))
-  const subtotal = Math.round(Object.values(lineAmounts).reduce((t, x) => t + x, 0) * 100) / 100
+  const serviceLines = services?.lines || []
+  const subtotal = Math.round([...Object.values(lineAmounts), ...serviceLines.map((l) => l.amount)].reduce((t, x) => t + x, 0) * 100) / 100
   const vat = Math.round(subtotal * VAT_RATE * 100) / 100
   return {
     id,
@@ -156,6 +158,9 @@ export const buildInvoice = ({ id, customer, shipments, rates, issuedAt }) => {
     dueAt: new Date(new Date(issuedAt).getTime() + customer.paymentTermsDays * day).toISOString(),
     status: 'Unpaid',
     paidAt: null,
+    periodFrom: services?.periodFrom || null,
+    periodTo: services?.periodTo || null,
+    serviceLines,
     subtotal,
     vat,
     total: Math.round((subtotal + vat) * 100) / 100,
@@ -295,3 +300,23 @@ export const seedOrderLines = orderSpec.flatMap(([oid, , , , , , , , lines]) =>
 const seedInv = { products: seedProducts, locations: seedLocations, stock: seedStock, orders: [], orderLines: [], picks: [] }
 export const seedPicks = seedOrderLines.filter((l) => l.orderId === 'ORD-001').flatMap((l) =>
   allocate(seedInv, 'WH-RUH', l.productId, l.quantity).picks.map((p) => ({ id: pickId(l.id, p.locationId), lineId: l.id, ...p, pickedQty: 0 })))
+
+// ───────── warehouse billing (warehouse phase 4)
+export const SERVICE_RATE_DEFAULTS = [
+  { code: 'storage', rate: 0.85 }, // per pallet per day
+  { code: 'inbound', rate: 6 }, // per pallet received
+  { code: 'outbound', rate: 6 }, // per pallet shipped
+]
+// 40 days of pallet history per customer, ending yesterday, around what they hold now.
+export const seedStorageDays = (() => {
+  const own = new Map(seedProducts.map((p) => [p.id, p]))
+  const now = new Map()
+  for (const st of seedStock) {
+    const p = own.get(st.productId)
+    now.set(p.customerId, (now.get(p.customerId) || 0) + Math.ceil(st.quantity / p.unitsPerPallet))
+  }
+  return [...now.entries()].flatMap(([customerId, pallets], ci) => Array.from({ length: 40 }, (_, i) => {
+    const day = dateOnly(-40 + i)
+    return { id: `${day}/${customerId}`, day, customerId, pallets: Math.round(pallets * (0.8 + 0.02 * ((i * 7 + ci * 3) % 10))) }
+  }))
+})()

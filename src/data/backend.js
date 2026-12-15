@@ -24,12 +24,15 @@ export const TABLES = {
   picks: { table: 'picks', pk: 'id' },
   invoices: { table: 'invoices', pk: 'id' },
   rateCard: { table: 'rate_cards', pk: 'mode' },
+  serviceRates: { table: 'service_rates', pk: 'code' },
+  // Recorded by a database function, never written by the client.
+  storageDays: { table: 'storage_days', pk: 'id', readOnly: true, order: 'day', limit: 5000 },
   // Written by a database trigger in Supabase mode, never by the client.
   auditLog: { table: 'audit_log', pk: 'id', readOnly: true, order: 'at', limit: 300 },
 }
 
 // Tables whose changes appear in the activity log (and their human labels).
-export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', receipts: 'receipt', orders: 'order', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
+export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', receipts: 'receipt', orders: 'order', customers: 'customer', invoices: 'invoice', rateCard: 'rate', serviceRates: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
 const SKIP_FIELDS = new Set(['events', 'orgId', 'updatedAt'])
 
 // Field-level differences between two states, one entry per changed record.
@@ -58,7 +61,7 @@ export function diffStates(prev, next) {
 
 const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
 const camel = (k) => k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
-const NUMERIC = new Set(['weightKg', 'valueUsd', 'subtotal', 'vat', 'total', 'baseFee', 'perKg', 'rating'])
+const NUMERIC = new Set(['weightKg', 'valueUsd', 'subtotal', 'vat', 'total', 'baseFee', 'perKg', 'rating', 'rate'])
 const mapKeys = (o, f) => Object.fromEntries(Object.entries(o).map(([k, v]) => [f(k), v]))
 export const toRow = (o) => mapKeys(o, snake)
 export const fromRow = (o) => {

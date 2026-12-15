@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Pencil, CheckCheck, Printer, ListChecks, Truck } from 'lucide-react'
 import { useData } from '../data/store.jsx'
-import { availableQty, isOrderLate, OPEN_ORDER } from '../data/inventory.js'
+import { useAuth } from '../data/auth.jsx'
+import { can } from '../data/roles.js'
+import { availableQty, isOrderLate, onHand, OPEN_ORDER } from '../data/inventory.js'
 import { fmtDateTime, fmtDay } from '../data/mock.js'
 import OrderBadge from '../components/OrderBadge.jsx'
 import Confirm from '../components/Confirm.jsx'
@@ -17,6 +19,8 @@ export default function OrderDetail() {
   const { id } = useParams()
   const data = useData()
   const { orders, orderLines, picks, products, locations, customers, warehouses, shipments, startPicking, releasePicking, savePicked, shipOrder, cancelOrder } = data
+  const { user } = useAuth()
+  const staff = can(user, 'inventory')
   const o = orders.find((x) => x.id === id)
   const lines = orderLines.filter((l) => l.orderId === id)
   const lineById = new Map(lines.map((l) => [l.id, l]))
@@ -84,11 +88,10 @@ export default function OrderDetail() {
             {isOrderLate(o) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">{t("Late")}</span>}
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            <Link to={`/customers/${o.customerId}`} className="text-brand-700 hover:underline"><bdi>{name(customers, o.customerId)}</bdi></Link>
-            {' · '}<bdi>{name(warehouses, o.warehouseId)}</bdi>{dir === 'rtl' ? ' ← ' : ' → '}{t(o.destination)}
+            {staff && <><Link to={`/customers/${o.customerId}`} className="text-brand-700 hover:underline"><bdi>{name(customers, o.customerId)}</bdi></Link>{' · '}</>}<bdi>{name(warehouses, o.warehouseId)}</bdi>{dir === 'rtl' ? ' ← ' : ' → '}{t(o.destination)}
           </p>
         </div>
-        {OPEN_ORDER.includes(o.status) && (
+        {(staff ? OPEN_ORDER.includes(o.status) : o.status === 'Open') && (
           <div className="flex gap-2 print:hidden">
             {o.status === 'Open' && <Link to={`/orders/${o.id}/edit`} className="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><Pencil size={14} /> {t("Edit")}</Link>}
             <button onClick={() => setConfirm({ cancel: true })} className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50">{t("Cancel order")}</button>
@@ -111,7 +114,7 @@ export default function OrderDetail() {
       <section className="rounded-lg border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
           <h2 className="me-auto text-sm font-semibold text-ink">{t("Products")}</h2>
-          {o.status === 'Open' && (
+          {staff && o.status === 'Open' && (
             <button onClick={start} className="inline-flex items-center gap-1 rounded-md bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700 print:hidden"><ListChecks size={14} /> {t("Create pick list")}</button>
           )}
         </div>
@@ -119,7 +122,7 @@ export default function OrderDetail() {
           <table className="w-full min-w-[720px] text-start text-sm">
             <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                {[t('Product'), t('Ordered'), o.status === 'Open' ? t('Available') : t('On pick list'), t('Picked')].map((h, i) => (
+                {[t('Product'), t('Ordered'), ...(o.status === 'Open' ? [staff ? t('Available') : t('In stock')] : staff ? [t('On pick list'), t('Picked')] : [])].map((h, i) => (
                   <th key={i} className={`px-4 py-3 font-medium ${i ? 'text-end' : ''}`}>{h}</th>
                 ))}
               </tr>
@@ -128,7 +131,7 @@ export default function OrderDetail() {
               {lines.map((l) => {
                 const p = product(l.productId)
                 const listed = listedFor(l.id)
-                const avail = o.status === 'Open' ? availableQty(data, o.warehouseId, l.productId, o.id) : null
+                const avail = o.status !== 'Open' ? null : staff ? availableQty(data, o.warehouseId, l.productId, o.id) : onHand(data, o.warehouseId, l.productId)
                 const short = o.status === 'Open' ? Math.max(0, l.quantity - avail) : picking ? l.quantity - listed : 0
                 return (
                   <tr key={l.id}>
@@ -137,11 +140,13 @@ export default function OrderDetail() {
                       <div className="text-xs text-slate-500"><bdi>{p?.name}</bdi></div>
                     </td>
                     <td className="tabular px-4 py-3 text-end text-slate-600">{l.quantity.toLocaleString()}</td>
-                    <td className="tabular px-4 py-3 text-end text-slate-600">
-                      {(o.status === 'Open' ? avail : listed).toLocaleString()}
-                      {short > 0 && <div className="text-xs font-medium text-amber-700">{t('Short {n}', { n: short.toLocaleString() })}</div>}
-                    </td>
-                    <td className="tabular px-4 py-3 text-end text-slate-600">{o.status === 'Open' || o.status === 'Cancelled' ? '—' : pickedFor(l.id).toLocaleString()}</td>
+                    {(o.status === 'Open' || staff) && (
+                      <td className="tabular px-4 py-3 text-end text-slate-600">
+                        {(o.status === 'Open' ? avail : listed).toLocaleString()}
+                        {short > 0 && <div className="text-xs font-medium text-amber-700">{t('Short {n}', { n: short.toLocaleString() })}</div>}
+                      </td>
+                    )}
+                    {staff && o.status !== 'Open' && <td className="tabular px-4 py-3 text-end text-slate-600">{o.status === 'Cancelled' ? '—' : pickedFor(l.id).toLocaleString()}</td>}
                   </tr>
                 )
               })}

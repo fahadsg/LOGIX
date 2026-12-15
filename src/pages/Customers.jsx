@@ -1,3 +1,4 @@
+import { validVat } from '../data/zatca.js'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus } from 'lucide-react'
@@ -9,12 +10,12 @@ import Modal from '../components/Modal.jsx'
 import { useT } from '../i18n/index.jsx'
 
 const input = 'mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100'
-const blank = { name: '', contactName: '', email: '', phone: '', city: 'Riyadh', paymentTermsDays: 30 }
+const blank = { name: '', contactName: '', email: '', phone: '', city: 'Riyadh', paymentTermsDays: 30, vatNumber: '', address: '', buildingNumber: '', district: '', postalCode: '', country: 'Saudi Arabia' }
 
 export function CustomerForm({ initial = blank, onDone }) {
   const { t } = useT()
   const { saveCustomer, customers } = useData()
-  const [f, setF] = useState(initial)
+  const [f, setF] = useState({ ...blank, ...initial })
   const [err, setErr] = useState({})
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
@@ -25,9 +26,11 @@ export function CustomerForm({ initial = blank, onDone }) {
     else if (customers.some((c) => c.id !== f.id && c.name.toLowerCase() === f.name.trim().toLowerCase())) x.name = t('A customer with this name exists')
     if (f.email && !/^\S+@\S+\.\S+$/.test(f.email)) x.email = t('Enter a valid email')
     if (!(Number(f.paymentTermsDays) >= 0)) x.paymentTermsDays = t('Must be 0 or more')
+    if (f.vatNumber?.trim() && !validVat(f.vatNumber)) x.vatNumber = t('A Saudi VAT number has 15 digits and starts and ends with 3')
     setErr(x)
     if (Object.keys(x).length) return
-    const id = await saveCustomer({ ...f, name: f.name.trim(), paymentTermsDays: Number(f.paymentTermsDays) })
+    const trimmed = Object.fromEntries(['vatNumber', 'address', 'buildingNumber', 'district', 'postalCode', 'country'].map((k) => [k, (f[k] || '').trim()]))
+    const id = await saveCustomer({ ...f, ...trimmed, name: f.name.trim(), paymentTermsDays: Number(f.paymentTermsDays) })
     if (id) onDone(id)
   }
 
@@ -52,6 +55,18 @@ export function CustomerForm({ initial = blank, onDone }) {
           {err.paymentTermsDays && <span className="mt-1 block text-xs text-rose-600">{err.paymentTermsDays}</span>}
         </label>
       </div>
+      <fieldset className="grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2">
+        <legend className="pb-2 text-xs font-medium text-slate-500">{t('Tax details (for tax invoices)')}</legend>
+        <label className="block text-sm font-medium text-slate-700">{t("VAT number")}
+          <input className={input} value={f.vatNumber} onChange={set('vatNumber')} inputMode="numeric" placeholder="3XXXXXXXXXXXXX3" />
+          {err.vatNumber && <span className="mt-1 block text-xs text-rose-600">{err.vatNumber}</span>}
+        </label>
+        <label className="block text-sm font-medium text-slate-700">{t("Country")}<input className={input} value={f.country} onChange={set('country')} /></label>
+        <label className="block text-sm font-medium text-slate-700 sm:col-span-2">{t("Street")}<input className={input} value={f.address} onChange={set('address')} /></label>
+        <label className="block text-sm font-medium text-slate-700">{t("Building number")}<input className={input} value={f.buildingNumber} onChange={set('buildingNumber')} /></label>
+        <label className="block text-sm font-medium text-slate-700">{t("District")}<input className={input} value={f.district} onChange={set('district')} /></label>
+        <label className="block text-sm font-medium text-slate-700">{t("Postal code")}<input className={input} value={f.postalCode} onChange={set('postalCode')} /></label>
+      </fieldset>
       <div className="flex justify-end gap-2 pt-2">
         <button type="button" onClick={() => onDone(null)} className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{t("Cancel")}</button>
         <button className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{t("Save customer")}</button>

@@ -1,5 +1,6 @@
 import { currentLocale } from '../i18n/locale.js'
 import { allocate, pickId, stockId } from './inventory.js'
+import { VAT_RATE, invoiceTypeFor, partyOf, uuidFrom } from './zatca.js'
 // Deterministic seed data. Used as-is in demo mode and exported to supabase/seed.sql.
 function rng(seed) {
   let s = seed
@@ -117,6 +118,25 @@ export const seedWarehouses = [
   { id: 'WH-DOH', name: 'Doha Logistics Park', city: 'Doha', capacityPallets: 1800, usedPallets: 940, docks: 6, manager: 'Jassim Al-Kuwari' },
 ]
 
+// Workspace (tenant) the demo data belongs to. In Supabase every row carries org_id.
+export const DEMO_ORG_ID = '00000000-0000-4000-8000-000000000001'
+export const seedOrganization = {
+  id: DEMO_ORG_ID,
+  name: 'Shipline Logistics',
+  legalName: 'Shipline Logistics Co.',
+  address: 'King Fahd Road',
+  buildingNumber: '7421',
+  district: 'Al Olaya',
+  city: 'Riyadh',
+  postalCode: '12271',
+  crNumber: '1010123456',
+  currency: 'SAR',
+  country: 'Saudi Arabia',
+  vatNumber: '310123456700003',
+  email: 'billing@shipline.example',
+  phone: '+966 11 000 0000',
+}
+
 const CONTACTS = ['Huda Al-Saleh', 'Waleed Ibrahim', 'Dr. Lina Karam', 'Sami Youssef', 'Abdullah Al-Rashid', 'Mona Fawzi', 'Kareem Odeh', 'Reem Al-Fahad']
 const CUSTOMER_CITIES = ['Riyadh', 'Dubai', 'Jeddah', 'Doha', 'Riyadh', 'Jeddah', 'Dammam', 'Kuwait City']
 export const seedCustomers = CUSTOMERS.map((name, i) => ({
@@ -127,13 +147,20 @@ export const seedCustomers = CUSTOMERS.map((name, i) => ({
   phone: `+966 1${i} ${String(4000000 + i * 137731).slice(0, 7)}`,
   city: CUSTOMER_CITIES[i],
   paymentTermsDays: [30, 15, 45, 30, 15, 30, 60, 30][i],
+  // Saudi customers with a VAT number get standard tax invoices, the rest simplified ones.
+  vatNumber: ['300456789100003', '', '301234567800003', '', '302345678900003', '', '303456789000003', ''][i],
+  address: ['Olaya Street', 'Sheikh Zayed Road', 'Tahlia Street', 'West Bay', 'Prince Sultan Road', 'Madinah Road', 'King Saud Street', 'Gulf Road'][i],
+  buildingNumber: ['2211', '', '4410', '', '3306', '', '8120', ''][i],
+  district: ['Al Malaz', '', 'Al Rawdah', '', 'Al Wurud', '', 'Al Faisaliyah', ''][i],
+  postalCode: ['12611', '', '23434', '', '12253', '', '32241', ''][i],
+  country: ['Saudi Arabia', 'United Arab Emirates', 'Saudi Arabia', 'Qatar', 'Saudi Arabia', 'Saudi Arabia', 'Saudi Arabia', 'Kuwait'][i],
   createdAt: new Date(TODAY.getTime() - (200 - i * 17) * day).toISOString(),
 }))
 const customerIdByName = Object.fromEntries(seedCustomers.map((c) => [c.name, c.id]))
 seedShipments.forEach((s) => { s.customerId = customerIdByName[s.customer] })
 
 // Price per shipment = base fee + per-kg rate, VAT on top.
-export const VAT_RATE = 0.15
+export { VAT_RATE }
 export const seedRateCard = [
   { mode: 'Road', baseFee: 45, perKg: 0.35 },
   { mode: 'Air', baseFee: 120, perKg: 2.6 },
@@ -144,7 +171,8 @@ export const shipmentCharge = (s, rates) => {
   return Math.round((Number(r.baseFee) + Number(r.perKg) * Number(s.weightKg)) * 100) / 100
 }
 // services: warehouse charges from unbilledServices() (billing.js), optional.
-export const buildInvoice = ({ id, customer, shipments, rates, issuedAt, services }) => {
+// seller: the company profile; seller and buyer details are frozen on the invoice (ZATCA).
+export const buildInvoice = ({ id, customer, shipments, rates, issuedAt, services, seller, icv, uuid, currency }) => {
   const lineAmounts = Object.fromEntries(shipments.map((s) => [s.id, shipmentCharge(s, rates)]))
   const serviceLines = services?.lines || []
   const subtotal = Math.round([...Object.values(lineAmounts), ...serviceLines.map((l) => l.amount)].reduce((t, x) => t + x, 0) * 100) / 100
@@ -164,6 +192,15 @@ export const buildInvoice = ({ id, customer, shipments, rates, issuedAt, service
     subtotal,
     vat,
     total: Math.round((subtotal + vat) * 100) / 100,
+    kind: 'invoice',
+    originalId: null,
+    reason: null,
+    invoiceType: invoiceTypeFor(customer),
+    currency: currency || seller?.currency || 'SAR',
+    uuid: uuid || uuidFrom(id),
+    icv: icv ?? null,
+    seller: partyOf(seller) || null,
+    buyer: partyOf(customer),
   }
 }
 
@@ -175,29 +212,18 @@ export const seedInvoices = (() => {
     const list = seedShipments.filter((s) => s.customerId === c.id && s.status === 'Delivered' && new Date(s.createdAt).getTime() < cutoff)
     if (!list.length) return
     const issuedAt = new Date(TODAY.getTime() - (8 + i * 4) * day).toISOString()
-    const inv = buildInvoice({ id: `INV-${2026100 + i + 1}`, customer: c, shipments: list, rates: seedRateCard, issuedAt })
+    const inv = buildInvoice({ id: `INV-${2026100 + i + 1}`, customer: c, shipments: list, rates: seedRateCard, issuedAt, seller: seedOrganization, icv: out.length + 1 })
     if (i % 3 === 0) { inv.status = 'Paid'; inv.paidAt = new Date(TODAY.getTime() - 2 * day).toISOString() }
     out.push(inv)
   })
   return out
 })()
 
-export const fmtMoney = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+// Currency of the workspace (set by the data store from the company profile).
+let currency = 'SAR'
+export const setCurrency = (c) => { currency = c || 'SAR' }
+export const fmtMoney = (n, cur = currency) => new Intl.NumberFormat('en-US', { style: 'currency', currency: cur || 'SAR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n) || 0)
 export const isOverdue = (inv, now = new Date()) => inv.status === 'Unpaid' && new Date(inv.dueAt) < now
-
-// Workspace (tenant) the demo data belongs to. In Supabase every row carries org_id.
-export const DEMO_ORG_ID = '00000000-0000-4000-8000-000000000001'
-export const seedOrganization = {
-  id: DEMO_ORG_ID,
-  name: 'Shipline Logistics',
-  legalName: 'Shipline Logistics Co.',
-  address: 'King Fahd Road, Riyadh 12271',
-  city: 'Riyadh',
-  country: 'Saudi Arabia',
-  vatNumber: '310123456700003',
-  email: 'billing@shipline.example',
-  phone: '+966 11 000 0000',
-}
 
 // ───────── inventory (warehouse phase 1)
 export const UNITS = ['Piece', 'Carton', 'Pallet']

@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { loadAll, persist, resetDemo, seedState, diffStates, rpc } from './backend.js'
 import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId, warehouseOf, customerPallets, todayStr } from './inventory.js'
 import { unbilledServices, dayBefore } from './billing.js'
-import { timeline, buildInvoice } from './mock.js'
+import { timeline, buildInvoice, setCurrency } from './mock.js'
+import { activeInvoices, buildCreditNote, newUuid } from './zatca.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
 import { useT } from '../i18n/index.jsx'
@@ -100,6 +101,9 @@ function applyCounted(d, countId, edits, added) {
   return changed ? { ...d, countLines } : d
 }
 
+// Next invoice counter value (ZATCA ICV): one sequence for invoices and credit notes.
+const nextIcv = (invoices) => Math.max(0, ...invoices.map((i) => Number(i.icv) || 0)) + 1
+
 const pad3 = (id) => id.replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
 
 const nextNumber = (list, prefix) =>
@@ -195,13 +199,14 @@ export function DataProvider({ children }) {
       ...(data.stock || []).filter((s) => ownProducts.has(s.productId)).map((s) => warehouseOf(s.locationId)),
       ...mine(data.orders || []).map((o) => o.warehouseId), ...mine(data.receipts || []).map((r) => r.warehouseId),
     ])
+    setCurrency(data.organizations[0]?.currency) // amounts are shown in the workspace currency
     const billUntil = dayBefore(todayStr())
     const billable = isCustomer ? [] : data.customers.map((c) => {
-      const billedShipments = new Set(data.invoices.flatMap((i) => i.shipmentIds))
+      const billedShipments = new Set(activeInvoices(data.invoices).flatMap((i) => i.shipmentIds))
       const list = data.shipments.filter((s) => s.customerId === c.id && s.status === 'Delivered' && !billedShipments.has(s.id))
       return { customer: c, shipments: list, services: unbilledServices(data, c.id, billUntil) }
     }).filter((b) => b.shipments.length || b.services.lines.length)
-    const invoicedIds = new Set(data.invoices.flatMap((i) => i.shipmentIds))
+    const invoicedIds = new Set(activeInvoices(data.invoices).flatMap((i) => i.shipmentIds))
 
     return {
       ...data,
@@ -603,15 +608,17 @@ export function DataProvider({ children }) {
       // One invoice per customer: delivered shipments not yet billed, plus warehouse services
       // (storage up to yesterday, handling of completed receipts and shipped orders).
       generateInvoices: () => commit((d) => {
-        const billed = new Set(d.invoices.flatMap((i) => i.shipmentIds))
+        const billed = new Set(activeInvoices(d.invoices).flatMap((i) => i.shipmentIds))
         const invoices = [...d.invoices]
-        let n = Math.max(2026100, ...invoices.map((i) => Number(i.id.split('-')[1])))
-        const issuedAt = new Date().toISOString()
+        let n = Math.max(2026100, ...invoices.filter((i) => i.id.startsWith('INV-')).map((i) => Number(i.id.split('-')[1])))
+        let icv = nextIcv(invoices)
+        const issuedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+        const seller = d.organizations[0] || {}
         for (const c of d.customers) {
           const list = d.shipments.filter((s) => s.customerId === c.id && s.status === 'Delivered' && !billed.has(s.id))
           const services = unbilledServices(d, c.id, billUntil)
           if (list.length || services.lines.length)
-            invoices.push(buildInvoice({ id: `INV-${++n}`, customer: c, shipments: list, rates: d.rateCard, issuedAt, services }))
+            invoices.push(buildInvoice({ id: `INV-${++n}`, customer: c, shipments: list, rates: d.rateCard, issuedAt, services, seller, icv: icv++, uuid: newUuid() }))
         }
         return invoices.length === d.invoices.length ? d : { ...d, invoices }
       }),
@@ -625,8 +632,29 @@ export function DataProvider({ children }) {
 
       markInvoicePaid: (id, paid) => commit((d) => ({
         ...d,
-        invoices: d.invoices.map((i) => (i.id === id ? { ...i, status: paid ? 'Paid' : 'Unpaid', paidAt: paid ? new Date().toISOString() : null } : i)),
+        invoices: d.invoices.map((i) => (i.id === id && i.kind !== 'credit' && i.status !== 'Credited'
+          ? { ...i, status: paid ? 'Paid' : 'Unpaid', paidAt: paid ? new Date().toISOString() : null } : i)),
       })),
+
+      // Cancels an unpaid invoice with a full credit note (ZATCA: issued invoices are never edited or deleted).
+      // Its shipments and warehouse services become billable again. Returns the credit note id.
+      async creditInvoice(invoiceId, reason) {
+        const inv = data.invoices.find((i) => i.id === invoiceId)
+        if (!inv || inv.kind === 'credit' || inv.status !== 'Unpaid' || !reason?.trim()) return null
+        const n = Math.max(0, ...data.invoices.filter((i) => i.id.startsWith('CN-')).map((i) => Number(i.id.split('-')[1]) || 0))
+        const note = buildCreditNote(inv, {
+          id: isDemo ? `CN-${String(n + 1).padStart(5, '0')}` : `CN-${Math.floor(Date.now() / 1000) % 1e8}`,
+          icv: nextIcv(data.invoices), uuid: newUuid(), issuedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), reason: reason.trim(),
+        })
+        const save = isDemo ? persist : () => rpc('credit_invoice', {
+          p_invoice: invoiceId, p_id: note.id, p_uuid: note.uuid, p_icv: note.icv, p_issued_at: note.issuedAt, p_reason: note.reason,
+        })
+        const ok = await commit((d) => ({
+          ...d,
+          invoices: [...d.invoices.map((i) => (i.id === invoiceId ? { ...i, status: 'Credited' } : i)), note],
+        }), save)
+        return ok === false ? null : note.id
+      },
 
       saveRates: (rates) => commit((d) => ({
         ...d,

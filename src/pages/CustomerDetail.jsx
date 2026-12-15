@@ -1,3 +1,4 @@
+import { signedTotal } from '../data/zatca.js'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Pencil } from 'lucide-react'
@@ -24,7 +25,7 @@ export default function CustomerDetail() {
   const ship = shipments.filter((s) => s.customerId === c.id)
   const inv = invoices.filter((i) => i.customerId === c.id)
   const open = inv.filter((i) => i.status === 'Unpaid').reduce((t, i) => t + i.total, 0)
-  const billed = inv.reduce((t, i) => t + i.total, 0)
+  const billed = inv.reduce((t, i) => t + (i.status === 'Credited' ? 0 : signedTotal(i) + (i.kind === 'credit' ? i.total : 0)), 0)
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -32,7 +33,7 @@ export default function CustomerDetail() {
       <div className="flex flex-wrap items-start gap-3">
         <div>
           <h1 className="text-xl font-semibold text-ink"><bdi>{c.name}</bdi></h1>
-          <p className="text-sm text-slate-500">{c.id} · {t(c.city)} · {t('Net {n}', { n: c.paymentTermsDays })}</p>
+          <p className="text-sm text-slate-500">{c.id} · {t(c.city)} · {t('Net {n}', { n: c.paymentTermsDays })}{c.vatNumber && <> · {t('VAT number')} <span className="tabular">{c.vatNumber}</span></>}</p>
         </div>
         {can(user, 'customers:edit') && (
           <button onClick={() => setEditing(true)} className="ms-auto inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
@@ -72,8 +73,8 @@ export default function CustomerDetail() {
             {inv.map((i) => (
               <li key={i.id}><Link to={`/billing/${i.id}`} className="flex items-center gap-3 px-5 py-2.5 text-sm hover:bg-slate-50">
                 <span className="w-28 font-medium text-ink">{i.id}</span>
-                <span className="flex-1 text-slate-500">{t('Due {date}', { date: fmtDate(i.dueAt) })}</span>
-                <span className="tabular w-24 text-end text-ink">{fmtMoney(i.total)}</span>
+                <span className="flex-1 text-slate-500">{i.kind === 'credit' ? t('Credit note for {id}', { id: i.originalId }) : t('Due {date}', { date: fmtDate(i.dueAt) })}</span>
+                <span className="tabular w-24 text-end text-ink">{fmtMoney(signedTotal(i), i.currency)}</span>
                 <InvoiceBadge invoice={i} />
               </Link></li>
             ))}

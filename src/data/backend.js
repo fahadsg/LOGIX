@@ -76,7 +76,7 @@ export const fromRow = (o) => {
   return x
 }
 
-export const LOCAL_KEY = 'logix:data:v4'
+export const LOCAL_KEY = 'logix:data:v5'
 
 export async function loadAll() {
   if (isDemo) {

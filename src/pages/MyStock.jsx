@@ -1,3 +1,4 @@
+import { activeInvoices } from '../data/zatca.js'
 import { Link } from 'react-router-dom'
 import { PackageOpen } from 'lucide-react'
 import { useData } from '../data/store.jsx'
@@ -29,7 +30,7 @@ export default function MyStock() {
   const list = [...rows.values()].map((r) => ({ ...r, product: products.find((p) => p.id === r.productId), onOrder: onOrder.get(`${r.productId}|${r.warehouseId}`) || 0 }))
     .sort((a, b) => (a.product?.sku || '').localeCompare(b.product?.sku || '') || a.warehouseId.localeCompare(b.warehouseId))
 
-  const lastTo = invoices.reduce((m, i) => (i.periodTo && i.periodTo > m ? i.periodTo : m), '')
+  const lastTo = activeInvoices(invoices).reduce((m, i) => (i.periodTo && i.periodTo > m ? i.periodTo : m), '')
   const days = storageDays.filter((s) => s.day > lastTo)
   const palletDays = days.reduce((n, s) => n + s.pallets, 0)
   const units = list.reduce((n, r) => n + r.quantity, 0)

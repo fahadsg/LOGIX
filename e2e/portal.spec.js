@@ -62,11 +62,80 @@ test('admin invoices shipments and warehouse services; the change is in the acti
   await expect(page.getByRole('table', { name: 'Ready to invoice' })).toHaveCount(0)
   expect(await invoices.locator('tbody tr').count()).toBeGreaterThan(before)
   await invoices.getByRole('row', { name: /Gulf Pharma/ }).first().getByRole('link').click()
-  await expect(page.getByText('Warehouse services')).toBeVisible()
   await expect(page.getByRole('row', { name: /Storage .* pallet-days/ })).toBeVisible()
+  await expect(page.getByText('Tax invoice', { exact: true })).toBeVisible() // Gulf Pharma has a VAT number
   await page.goto('/settings')
   await page.getByRole('button', { name: 'Activity' }).click()
   await expect(page.getByText(/created invoice/).first()).toBeVisible()
+})
+
+test('e-invoicing: tax invoice with QR code and XML; a credit note cancels it and the work can be billed again', async ({ page }) => {
+  await login(page, 'Admin')
+  await page.goto('/billing/INV-2026101')
+  await expect(page.getByText('فاتورة ضريبية', { exact: true })).toBeVisible()
+  await expect(page.getByText('Tax invoice', { exact: true })).toBeVisible()
+  await expect(page.getByText('310123456700003')).toBeVisible()
+  await expect(page.getByText('300456789100003')).toBeVisible() // buyer VAT number
+  const qr = page.getByRole('img', { name: 'ZATCA QR code' })
+  await expect(qr).toBeVisible()
+  const payload = await qr.getAttribute('data-qr')
+  const fields = await page.evaluate((b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+    const out = []
+    for (let i = 0; i < bytes.length; i += 2 + bytes[i + 1]) out.push(new TextDecoder().decode(bytes.slice(i + 2, i + 2 + bytes[i + 1])))
+    return out
+  }, payload)
+  expect(fields.slice(0, 2)).toEqual(['Shipline Logistics Co.', '310123456700003'])
+  const lines = page.getByRole('table', { name: 'Invoice lines' })
+  await expect(lines.getByRole('columnheader', { name: 'Total incl. VAT' })).toBeVisible()
+
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download XML' }).click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('INV-2026101.xml')
+  const xml = await (await file.createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8'))
+  expect(xml).toContain('<cbc:InvoiceTypeCode name="0100000">388</cbc:InvoiceTypeCode>')
+
+  // Paid invoices cannot be credited; this one is unpaid.
+  await page.goto('/billing')
+  const unpaid = page.getByRole('table', { name: 'Invoices' }).getByRole('row', { name: /Unpaid/ }).first()
+  const invId = await unpaid.getByRole('link').innerText()
+  await unpaid.getByRole('link').click()
+  await page.getByRole('button', { name: 'Issue credit note' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Issue credit note' })
+  await expect(dialog.getByRole('button', { name: 'Issue credit note' })).toBeDisabled()
+  await dialog.getByLabel('Reason').fill('Wrong rate applied')
+  await dialog.getByRole('button', { name: 'Issue credit note' }).click()
+  await expect(page).toHaveURL(/\/billing\/CN-00001$/)
+  await expect(page.getByText('إشعار دائن', { exact: true })).toBeVisible()
+  await expect(page.getByText('Wrong rate applied')).toBeVisible()
+  await page.getByRole('link', { name: invId }).click()
+  await expect(page.getByText('Credited', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Mark as paid' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Issue credit note' })).toHaveCount(0)
+  await page.goto('/billing')
+  await expect(page.getByRole('table', { name: 'Ready to invoice' })).toBeVisible()
+  await page.getByRole('button', { name: 'Credit notes' }).click()
+  await expect(page.getByRole('table', { name: 'Invoices' }).getByRole('row', { name: /CN-00001/ })).toContainText('-SAR')
+})
+
+test('e-invoicing: company and customer tax details are validated', async ({ page }) => {
+  await login(page, 'Admin')
+  await page.goto('/settings')
+  const vat = page.getByLabel('VAT number')
+  await vat.fill('12345')
+  await expect(page.getByText('A Saudi VAT number has 15 digits and starts and ends with 3')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+  await vat.fill('310123456700003')
+  await page.getByLabel('Postal code').fill('')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await page.goto('/billing')
+  await expect(page.getByRole('alert')).toContainText('Postal code')
+  await page.goto('/customers/CUS-002')
+  await page.getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('VAT number').fill('300000000000003')
+  await page.getByRole('button', { name: 'Save customer' }).click()
+  await expect(page.getByText('300000000000003')).toBeVisible()
 })
 
 test('admin changes warehouse service rates', async ({ page }) => {

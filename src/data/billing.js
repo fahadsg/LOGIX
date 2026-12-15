@@ -1,5 +1,6 @@
 // Warehouse service charges: storage per pallet-day, handling per pallet received and shipped.
 import { goodQty, palletsOf } from './inventory.js'
+import { activeInvoices } from './zatca.js'
 
 export const SERVICE_CODES = ['storage', 'inbound', 'outbound']
 const money = (n) => Math.round(n * 100) / 100
@@ -9,7 +10,7 @@ const rateOf = (rates, code) => Number((rates || []).find((r) => r.code === code
 // customer's last billed period up to `until` (YYYY-MM-DD, normally yesterday, as today isn't over).
 // Returns { periodFrom, periodTo, lines: [{ code, quantity, rate, amount, refs?, from?, to? }], amount }.
 export function unbilledServices(d, customerId, until) {
-  const invoices = (d.invoices || []).filter((i) => i.customerId === customerId)
+  const invoices = activeInvoices(d.invoices).filter((i) => i.customerId === customerId)
   const lastTo = invoices.reduce((m, i) => (i.periodTo && i.periodTo > m ? i.periodTo : m), '')
   const billed = new Set(invoices.flatMap((i) => (i.serviceLines || []).flatMap((l) => l.refs || [])))
   const products = new Map((d.products || []).map((p) => [p.id, p]))

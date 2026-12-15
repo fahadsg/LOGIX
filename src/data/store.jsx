@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { loadAll, persist, resetDemo, seedState, diffStates, rpc } from './backend.js'
-import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId } from './inventory.js'
+import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId, warehouseOf, customerPallets, todayStr } from './inventory.js'
+import { unbilledServices, dayBefore } from './billing.js'
 import { timeline, buildInvoice } from './mock.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
@@ -122,6 +123,24 @@ export function DataProvider({ children }) {
     }
   }, [setData])
 
+  // Records today's pallets per customer for storage billing (keeps the day's peak). In Supabase a
+  // database function does it (also nightly through pg_cron); here the result is mirrored locally.
+  const snapshotFor = data && user && user.role !== 'customer' ? `${user.id}:${todayStr()}` : null
+  const lastSnapshot = useRef(null)
+  useEffect(() => {
+    if (!snapshotFor || lastSnapshot.current === snapshotFor) return
+    lastSnapshot.current = snapshotFor
+    commit((d) => {
+      const day = todayStr()
+      const have = new Map((d.storageDays || []).filter((s) => s.day === day).map((s) => [s.customerId, s]))
+      const rows = d.customers.map((c) => ({ id: `${day}/${c.id}`, day, customerId: c.id, pallets: customerPallets(d, c.id) }))
+        .filter((r) => r.pallets > 0 && r.pallets > (have.get(r.customerId)?.pallets ?? 0))
+      if (!rows.length) return d
+      const ids = new Set(rows.map((r) => r.id))
+      return { ...d, storageDays: [...(d.storageDays || []).filter((s) => !ids.has(s.id)), ...rows] }
+    }, isDemo ? persist : () => rpc('record_storage_day'))
+  }, [snapshotFor, commit])
+
   const api = useMemo(() => {
     if (!data) return null
     // Customers only ever see their own records (RLS does the same on the server).
@@ -132,6 +151,18 @@ export function DataProvider({ children }) {
     const ownProducts = new Set(mine(data.products || []).map((p) => p.id))
     const ownReceipts = new Set(mine(data.receipts || []).map((r) => r.id))
     const ownOrders = new Set(mine(data.orders || []).map((o) => o.id))
+    const isCustomer = user?.role === 'customer'
+    // Customers see the warehouses that hold their goods, orders or receipts (as RLS does).
+    const ownWarehouses = new Set([
+      ...(data.stock || []).filter((s) => ownProducts.has(s.productId)).map((s) => warehouseOf(s.locationId)),
+      ...mine(data.orders || []).map((o) => o.warehouseId), ...mine(data.receipts || []).map((r) => r.warehouseId),
+    ])
+    const billUntil = dayBefore(todayStr())
+    const billable = isCustomer ? [] : data.customers.map((c) => {
+      const billedShipments = new Set(data.invoices.flatMap((i) => i.shipmentIds))
+      const list = data.shipments.filter((s) => s.customerId === c.id && s.status === 'Delivered' && !billedShipments.has(s.id))
+      return { customer: c, shipments: list, services: unbilledServices(data, c.id, billUntil) }
+    }).filter((b) => b.shipments.length || b.services.lines.length)
     const invoicedIds = new Set(data.invoices.flatMap((i) => i.shipmentIds))
 
     return {
@@ -151,6 +182,10 @@ export function DataProvider({ children }) {
       orders: mine(data.orders || []),
       orderLines: user?.role === 'customer' ? (data.orderLines || []).filter((l) => ownOrders.has(l.orderId)) : data.orderLines || [],
       picks: user?.role === 'customer' ? [] : data.picks || [],
+      warehouses: isCustomer ? data.warehouses.filter((w) => ownWarehouses.has(w.id)) : data.warehouses,
+      serviceRates: isCustomer ? [] : data.serviceRates || [],
+      storageDays: mine(data.storageDays || []),
+      billable,
       saving,
       error,
       clearError: () => setError(null),
@@ -349,7 +384,9 @@ export function DataProvider({ children }) {
       // ── dispatch
       // Creates or edits an open order. lines: [{ id?, productId, quantity }]; missing lines are removed.
       async saveOrder(input, lines) {
-        const id = input.id || pad3(nextNumber(data.orders, 'ORD'))
+        // Customers can't see other customers' orders (RLS), so in Supabase they get a time-based id.
+        const id = input.id || (isDemo || !isCustomer ? pad3(nextNumber(data.orders, 'ORD')) : `ORD-${Math.floor(Date.now() / 1000) % 1e8}`)
+        if (isCustomer) input = { ...input, customerId: user.customerId }
         const ok = await commit((d) => {
           const prev = d.orders.find((o) => o.id === id)
           if (prev && prev.status !== 'Open') return d
@@ -455,20 +492,28 @@ export function DataProvider({ children }) {
         return ok === false ? null : id
       },
 
-      // One invoice per customer for delivered shipments that haven't been billed.
+      // One invoice per customer: delivered shipments not yet billed, plus warehouse services
+      // (storage up to yesterday, handling of completed receipts and shipped orders).
       generateInvoices: () => commit((d) => {
         const billed = new Set(d.invoices.flatMap((i) => i.shipmentIds))
-        const todo = d.shipments.filter((s) => s.status === 'Delivered' && !billed.has(s.id))
-        if (!todo.length) return d
         const invoices = [...d.invoices]
         let n = Math.max(2026100, ...invoices.map((i) => Number(i.id.split('-')[1])))
         const issuedAt = new Date().toISOString()
         for (const c of d.customers) {
-          const list = todo.filter((s) => s.customerId === c.id)
-          if (list.length) invoices.push(buildInvoice({ id: `INV-${++n}`, customer: c, shipments: list, rates: d.rateCard, issuedAt }))
+          const list = d.shipments.filter((s) => s.customerId === c.id && s.status === 'Delivered' && !billed.has(s.id))
+          const services = unbilledServices(d, c.id, billUntil)
+          if (list.length || services.lines.length)
+            invoices.push(buildInvoice({ id: `INV-${++n}`, customer: c, shipments: list, rates: d.rateCard, issuedAt, services }))
         }
-        return { ...d, invoices }
+        return invoices.length === d.invoices.length ? d : { ...d, invoices }
       }),
+      saveServiceRates: (rates) => commit((d) => ({
+        ...d,
+        serviceRates: d.serviceRates.map((r) => {
+          const x = rates.find((y) => y.code === r.code)
+          return x && x.rate !== r.rate ? { ...r, rate: x.rate } : r
+        }),
+      })),
 
       markInvoicePaid: (id, paid) => commit((d) => ({
         ...d,

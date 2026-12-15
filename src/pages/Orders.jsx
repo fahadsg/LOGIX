@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import { useData } from '../data/store.jsx'
+import { useAuth } from '../data/auth.jsx'
 import { isOrderLate, OPEN_ORDER } from '../data/inventory.js'
 import { fmtDay } from '../data/mock.js'
 import OrderBadge from '../components/OrderBadge.jsx'
@@ -11,6 +12,8 @@ const FILTERS = { open: OPEN_ORDER, shipped: ['Shipped'], cancelled: ['Cancelled
 export default function Orders() {
   const { t } = useT()
   const { orders, orderLines, picks, customers, warehouses } = useData()
+  const { user } = useAuth()
+  const isCustomer = user.role === 'customer'
   const [params, setParams] = useSearchParams()
   const filter = params.get('show') || 'open'
   const q = params.get('q') || ''
@@ -32,11 +35,11 @@ export default function Orders() {
     <div className="mx-auto max-w-7xl space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-ink">{t("Orders")}</h1>
-          <p className="text-sm text-slate-500">{t("Outbound orders, picking and dispatch")}</p>
+          <h1 className="text-xl font-semibold text-ink">{t(isCustomer ? 'My orders' : 'Orders')}</h1>
+          <p className="text-sm text-slate-500">{t(isCustomer ? 'Goods you asked us to send out, and where they are' : 'Outbound orders, picking and dispatch')}</p>
         </div>
         <Link to="/orders/new" className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700">
-          <Plus size={16} /> {t("New order")}
+          <Plus size={16} /> {t(isCustomer ? 'Request a dispatch' : 'New order')}
         </Link>
       </div>
 
@@ -76,12 +79,12 @@ export default function Orders() {
                 </td>
                 <td className="tabular px-4 py-3 text-end text-slate-600">{o.lines}</td>
                 <td className="tabular px-4 py-3 text-end text-slate-600">{o.units.toLocaleString()}</td>
-                <td className="tabular px-4 py-3 text-end text-slate-600">{o.status === 'Open' || o.status === 'Cancelled' ? '—' : t('{a} of {b}', { a: o.picked.toLocaleString(), b: o.listed.toLocaleString() })}</td>
+                <td className="tabular px-4 py-3 text-end text-slate-600">{!o.listed || o.status === 'Cancelled' ? '—' : t('{a} of {b}', { a: o.picked.toLocaleString(), b: o.listed.toLocaleString() })}</td>
                 <td className="px-4 py-3"><OrderBadge status={o.status} /></td>
               </tr>
             ))}
             {!rows.length && (
-              <tr><td colSpan={9} className="px-4 py-12 text-center text-slate-500">{orders.length ? t("No orders match.") : t("No orders yet. Create one when a customer asks for goods to be sent out.")}</td></tr>
+              <tr><td colSpan={9} className="px-4 py-12 text-center text-slate-500">{orders.length ? t("No orders match.") : t(isCustomer ? 'No orders yet. Request a dispatch to have goods sent out.' : 'No orders yet. Create one when a customer asks for goods to be sent out.')}</td></tr>
             )}
           </tbody>
         </table>

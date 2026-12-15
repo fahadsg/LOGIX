@@ -44,6 +44,25 @@ select pg_temp.expect((select count(*) from receipts where customer_id <> 'CUS-0
 select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-002')$$), 'customer cannot complete receipts');
 select pg_temp.expect((select count(*) from orders where customer_id <> 'CUS-003') = 0 and (select count(*) from picks) = 0, 'customer sees only own orders, no pick lists');
 select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-001', 'SHP-C9', '[]', null)$$), 'customer cannot ship orders');
+-- customer portal: dispatch requests
+insert into orders (id, customer_id, warehouse_id, status, destination) values ('ORD-C1', 'CUS-003', 'WH-RUH', 'Open', 'Jeddah'), ('ORD-C2', 'CUS-003', 'WH-RUH', 'Open', 'Dammam');
+insert into order_lines (id, order_id, product_id, quantity) values ('ORD-C1/1', 'ORD-C1', 'PRD-004', 120), ('ORD-C2/1', 'ORD-C2', 'PRD-005', 50);
+select pg_temp.expect((select count(*) from orders where id like 'ORD-C%') = 2 and (select count(*) from order_lines where order_id like 'ORD-C%') = 2, 'customer can request a dispatch of own goods');
+select pg_temp.expect(pg_temp.blocked($$insert into order_lines (id, order_id, product_id, quantity) values ('ORD-C1/2', 'ORD-C1', 'PRD-001', 5)$$), 'customer cannot order another customer''s product');
+select pg_temp.expect(pg_temp.blocked($$insert into orders (id, customer_id, warehouse_id, status, destination) values ('ORD-C3', 'CUS-001', 'WH-RUH', 'Open', 'Jeddah')$$), 'customer cannot order for another customer');
+select pg_temp.expect(pg_temp.blocked($$insert into orders (id, customer_id, warehouse_id, status, destination) values ('ORD-C4', 'CUS-003', 'WH-RUH', 'Picking', 'Jeddah')$$), 'customer cannot create an order already picking');
+select pg_temp.expect(not pg_temp.blocked($$update order_lines set quantity = 100 where id = 'ORD-C1/1'$$), 'customer can change an open request');
+select pg_temp.expect(pg_temp.blocked($$update orders set status = 'Shipped' where id = 'ORD-C1'$$), 'customer cannot mark an order shipped');
+select pg_temp.expect(not pg_temp.blocked($$update orders set status = 'Cancelled' where id = 'ORD-C1'$$), 'customer can cancel an open request');
+select pg_temp.expect(pg_temp.blocked($$update orders set destination = 'Riyadh' where id = 'ORD-C1'$$), 'cancelled request is closed to the customer');
+select pg_temp.expect((select count(*) from warehouses) > 0 and (select count(*) from warehouses) = (select count(distinct w) from my_warehouses() w), 'customer sees only warehouses holding their goods or orders');
+-- customer portal: storage and rates
+select pg_temp.expect((select count(*) from service_rates) = 0, 'customer cannot see service rates');
+select pg_temp.expect((select count(*) from storage_days) > 0 and (select count(*) from storage_days where customer_id <> 'CUS-003') = 0, 'customer sees only own storage days');
+select pg_temp.expect(pg_temp.blocked($$insert into storage_days (id, day, customer_id, pallets) values ('x', current_date, 'CUS-003', 1)$$), 'customer cannot write storage days');
+select pg_temp.expect(pg_temp.raises($$select record_storage_day()$$), 'customer cannot record storage');
+select pg_temp.expect(pg_temp.raises($$select record_storage_all()$$), 'users cannot record storage for every company');
+select pg_temp.expect(pg_temp.raises($$select record_storage('00000000-0000-4000-8000-000000000001', current_date)$$), 'users cannot call the internal storage function');
 insert into shipments (id, customer_id, customer, origin, destination, mode, weight_kg) values ('SHP-T1', 'CUS-003', 'Gulf Pharma', 'Riyadh', 'Jeddah', 'Road', 10);
 select pg_temp.expect((select org_id from shipments where id = 'SHP-T1') = '00000000-0000-4000-8000-000000000001', 'booking gets org_id from default');
 select pg_temp.expect(pg_temp.blocked($$insert into shipments (id, customer_id, customer, origin, destination, status, mode, weight_kg) values ('SHP-T2','CUS-003','x','Riyadh','Jeddah','Delivered','Road',1)$$), 'customer cannot insert non-pending');
@@ -89,7 +108,7 @@ select complete_receipt('RCV-T1');
 select pg_temp.expect((select quantity from stock where id = 'PRD-011@WH-RUH/D-09') = 48, 'damaged units stay out of stock');
 
 -- dispatch
-select pg_temp.expect((select count(*) from orders) = 3 and (select count(*) from picks) > 0, 'dispatcher sees orders and pick lists');
+select pg_temp.expect((select count(*) from orders) = 5 and (select count(*) from picks) > 0, 'dispatcher sees orders (with customer requests) and pick lists');
 select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-001', 'SHP-D9', '[]', null)$$), 'nothing picked: cannot ship');
 select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-002', 'SHP-D9', '[]', null)$$), 'open order (no pick list) cannot ship');
 create temp table before_ship as select s.id, s.quantity from stock s;
@@ -112,10 +131,32 @@ select pg_temp.expect((select quantity from stock where id = 'PRD-D1@WH-RUH/D-10
   and not exists (select 1 from shipments where id = 'SHP-D3'), 'failed shipping changes nothing');
 select pg_temp.expect(pg_temp.blocked($$update picks set picked_qty = 51 where id = 'ORD-T1/1@WH-RUH/D-10'$$), 'cannot pick more than listed');
 select pg_temp.expect(pg_temp.blocked($$delete from products where id = 'PRD-D1'$$), 'product on an order cannot be deleted');
+-- customer requests reach the warehouse; once picking starts the customer can no longer change them
+select pg_temp.expect((select count(*) from orders where id = 'ORD-C2' and status = 'Open') = 1, 'staff see customer requests');
+update orders set status = 'Picking' where id = 'ORD-C2';
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect(pg_temp.blocked($$update orders set destination = 'Riyadh' where id = 'ORD-C2'$$) and pg_temp.blocked($$update order_lines set quantity = 1 where id = 'ORD-C2/1'$$), 'customer cannot change an order being picked');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000d');
+-- storage snapshot
+select pg_temp.expect(record_storage_day() > 0, 'staff record today''s storage');
+select pg_temp.expect((select pallets from storage_days where customer_id = 'CUS-003' and day = (now() at time zone 'Asia/Riyadh')::date)
+  = (select sum(ceil(s.quantity::numeric / p.units_per_pallet)) from stock s join products p on p.id = s.product_id where p.customer_id = 'CUS-003'), 'storage counts pallets per stock row');
+create temp table peak as select customer_id, pallets from storage_days where day = (now() at time zone 'Asia/Riyadh')::date;
+update stock set quantity = 1 where product_id = 'PRD-004';
+select record_storage_day();
+select pg_temp.expect((select count(*) from storage_days d join peak p using (customer_id) where d.day = (now() at time zone 'Asia/Riyadh')::date and d.pallets <> p.pallets) = 0
+  and (select count(*) from storage_days where day = (now() at time zone 'Asia/Riyadh')::date) = (select count(*) from peak), 'recording again keeps the day''s peak, no duplicates');
+select pg_temp.expect((select count(*) from service_rates) = 3, 'staff see service rates');
+select pg_temp.expect(pg_temp.blocked($$update service_rates set rate = 9$$), 'dispatcher cannot change service rates');
 
 -- ── admin
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
-select pg_temp.expect((select count(*) from invoices) = 7, 'admin sees invoices');
+select pg_temp.expect(not pg_temp.blocked($$update service_rates set rate = 1.1 where code = 'storage'$$), 'admin can change service rates');
+select pg_temp.expect((select count(*) from audit_log where entity = 'rate' and entity_id = 'storage') = 1, 'service rate change is logged');
+insert into invoices (id, customer_id, shipment_ids, due_at, subtotal, vat, total, period_from, period_to, service_lines)
+  values ('INV-S1', 'CUS-003', '{}', now() + interval '30 days', 10, 1.5, 11.5, '2026-12-01', '2026-12-10', '[{"code": "storage", "quantity": 10, "rate": 1, "amount": 10}]');
+select pg_temp.expect((select service_lines -> 0 ->> 'code' from invoices where id = 'INV-S1') = 'storage', 'invoices hold warehouse service lines');
+select pg_temp.expect((select count(*) from invoices where id <> 'INV-S1') = 7, 'admin sees invoices');
 select pg_temp.expect((select count(*) from profiles) = 3, 'admin sees team');
 select pg_temp.expect(pg_temp.blocked($$update profiles set role = 'dispatcher' where id = auth.uid()$$), 'admin cannot change own role');
 select pg_temp.expect(not pg_temp.blocked($$update profiles set role = 'admin' where email = 'disp@demo.test'$$), 'admin can change others role');
@@ -164,6 +205,8 @@ select pg_temp.expect((select count(*) from orders) = 0 and (select count(*) fro
 select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-T1', 'SHP-R1', '[]', null)$$), 'cannot ship another org order');
 select pg_temp.expect((select count(*) from organizations) = 1 and (select name from organizations) = 'Rival Freight', 'new org sees only itself');
 select pg_temp.expect((select count(*) from rate_cards) = 3, 'new org gets default rates');
+select pg_temp.expect((select count(*) from service_rates) = 3, 'new org gets default service rates');
+select pg_temp.expect((select count(*) from storage_days) = 0 and record_storage_day() = 0, 'new org sees and records no other org storage');
 insert into customers (id, name) values ('CUS-001', 'Rival Customer');
 select pg_temp.expect((select count(*) from customers) = 1, 'same id CUS-001 allowed in another org');
 select pg_temp.expect(pg_temp.blocked($$update shipments set status = 'Delivered' where id = 'SHP-10240'$$), 'cannot touch other org shipments');

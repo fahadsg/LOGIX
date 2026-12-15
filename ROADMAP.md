@@ -70,8 +70,15 @@
 - Late and due-today orders appear in notifications; order changes in the activity log
 - Database: `supabase/migrations/005_dispatch.sql`
 
+## Phase 9 — Warehouse 4: customer portal & warehouse billing ✅
+- **My stock** (customers): units and pallets per product and warehouse, what is on open orders, storage used since the last invoice
+- **Dispatch requests** (customers): customers order their own goods out, and can change or cancel a request until the warehouse starts picking; staff see it in Orders and get a notification
+- **Storage recording**: the pallets each customer holds are recorded every day (the day's peak), nightly through pg_cron in Supabase and whenever staff open the portal
+- **Warehouse service rates**: storage per pallet per day, inbound and outbound handling per pallet (Billing → Rate card)
+- **Invoices** now include storage (pallet-days since the last invoice, up to yesterday) and handling for completed receipts and shipped orders, each billed once; a "Ready to invoice" preview shows what will be billed
+- Database: `supabase/migrations/006_customer_portal_billing.sql`
+
 ## Warehouse — next phases
-- **4. Customer portal & billing**: customers see stock and request releases; storage (pallet-day) and handling fees on invoices
 - **5. Operations**: lots and expiry dates (for FIFO / FEFO picking), cycle counts, barcode scanning with the phone camera, stock movement and slow-mover reports, low-stock and expiry alerts
 
 ## Not built yet (ideas for next phases)

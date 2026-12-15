@@ -99,3 +99,13 @@ export function allocate(data, warehouseId, productId, qty, exceptOrderId) {
 }
 
 export const isOrderLate = (o, today = todayStr()) => OPEN_ORDER.includes(o.status) && !!o.requiredAt && o.requiredAt < today
+
+// ── customer portal: stock seen without storage locations (location ids start with the warehouse id)
+export const warehouseOf = (locId) => String(locId).split('/')[0]
+export const onHand = (data, warehouseId, productId) =>
+  (data.stock || []).filter((s) => s.productId === productId && warehouseOf(s.locationId) === warehouseId).reduce((n, s) => n + s.quantity, 0)
+// Pallets a customer holds, counted per stock row (a part-filled pallet takes a whole slot), as the database does.
+export function customerPallets(data, customerId) {
+  const own = new Map((data.products || []).filter((p) => p.customerId === customerId).map((p) => [p.id, p]))
+  return (data.stock || []).reduce((n, s) => (own.has(s.productId) ? n + palletsOf(s.quantity, own.get(s.productId)) : n), 0)
+}

@@ -23,6 +23,7 @@ const ProductDetail = lazy(() => import('./pages/ProductDetail.jsx'))
 const Receiving = lazy(() => import('./pages/Receiving.jsx'))
 const ReceiptForm = lazy(() => import('./pages/ReceiptForm.jsx'))
 const ReceiptDetail = lazy(() => import('./pages/ReceiptDetail.jsx'))
+const MyStock = lazy(() => import('./pages/MyStock.jsx'))
 const Orders = lazy(() => import('./pages/Orders.jsx'))
 const OrderForm = lazy(() => import('./pages/OrderForm.jsx'))
 const OrderDetail = lazy(() => import('./pages/OrderDetail.jsx'))
@@ -62,10 +63,11 @@ export default function App() {
         <Route path="receiving/new" element={<Allow perm="inventory"><ReceiptForm /></Allow>} />
         <Route path="receiving/:id" element={<Allow perm="inventory"><ReceiptDetail key="detail" /></Allow>} />
         <Route path="receiving/:id/edit" element={<Allow perm="inventory"><ReceiptForm key="edit" /></Allow>} />
-        <Route path="orders" element={<Allow perm="inventory"><Orders /></Allow>} />
-        <Route path="orders/new" element={<Allow perm="inventory"><OrderForm /></Allow>} />
-        <Route path="orders/:id" element={<Allow perm="inventory"><OrderDetail key="detail" /></Allow>} />
-        <Route path="orders/:id/edit" element={<Allow perm="inventory"><OrderForm key="edit" /></Allow>} />
+        <Route path="stock" element={<Allow perm="stock:own"><MyStock /></Allow>} />
+        <Route path="orders" element={<Allow perm="orders"><Orders /></Allow>} />
+        <Route path="orders/new" element={<Allow perm="orders"><OrderForm /></Allow>} />
+        <Route path="orders/:id" element={<Allow perm="orders"><OrderDetail key="detail" /></Allow>} />
+        <Route path="orders/:id/edit" element={<Allow perm="orders"><OrderForm key="edit" /></Allow>} />
         <Route path="customers" element={<Allow perm="customers"><Customers /></Allow>} />
         <Route path="customers/:id" element={<Allow perm="customers"><CustomerDetail /></Allow>} />
         <Route path="billing" element={<Allow perm="billing"><Billing /></Allow>} />

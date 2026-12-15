@@ -3,7 +3,7 @@ import { ArrowLeft, Printer } from 'lucide-react'
 import { useData } from '../data/store.jsx'
 import { useAuth } from '../data/auth.jsx'
 import { can } from '../data/roles.js'
-import { fmtDate, fmtMoney, VAT_RATE } from '../data/mock.js'
+import { fmtDate, fmtDay, fmtMoney, VAT_RATE } from '../data/mock.js'
 import InvoiceBadge from '../components/InvoiceBadge.jsx'
 import Lane from '../components/Lane.jsx'
 import { useT } from '../i18n/index.jsx'
@@ -71,7 +71,7 @@ export default function InvoiceDetail() {
           )}
         </div>
 
-        <table className="mt-8 w-full text-sm">
+        {lines.length > 0 && <table className="mt-8 w-full text-sm">
           <thead className="border-b border-slate-200 text-start text-xs uppercase tracking-wide text-slate-500">
             <tr><th className="py-2 font-medium">{t("Shipment")}</th><th className="py-2 font-medium">{t("Route")}</th><th className="py-2 font-medium">{t("Mode")}</th><th className="py-2 text-end font-medium">{t("Weight")}</th><th className="py-2 text-end font-medium">{t("Amount")}</th></tr>
           </thead>
@@ -86,7 +86,30 @@ export default function InvoiceDetail() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table>}
+
+        {inv.serviceLines?.length > 0 && (
+          <table className="mt-8 w-full text-sm">
+            <thead className="border-b border-slate-200 text-start text-xs uppercase tracking-wide text-slate-500">
+              <tr><th className="py-2 font-medium">{t("Warehouse services")}</th><th className="py-2 text-end font-medium">{t("Quantity")}</th><th className="py-2 text-end font-medium">{t("Rate")}</th><th className="py-2 text-end font-medium">{t("Amount")}</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {inv.serviceLines.map((l) => (
+                <tr key={l.code}>
+                  <td className="py-2.5">
+                    <div className="font-medium text-ink">{t(`service:${l.code}`)}</div>
+                    <div className="text-xs text-slate-500">
+                      {l.code === 'storage' ? t('{from} to {to}', { from: fmtDay(l.from), to: fmtDay(l.to) }) : <bdi>{(l.refs || []).join(', ')}</bdi>}
+                    </div>
+                  </td>
+                  <td className="tabular py-2.5 text-end text-slate-600">{l.code === 'storage' ? t('{n} pallet-days', { n: l.quantity.toLocaleString() }) : t('{n} pallets', { n: l.quantity.toLocaleString() })}</td>
+                  <td className="tabular py-2.5 text-end text-slate-600">{fmtMoney(l.rate)}</td>
+                  <td className="tabular py-2.5 text-end text-ink">{fmtMoney(l.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
 
         <dl className="ms-auto mt-6 w-full max-w-xs space-y-1.5 text-sm">
           <div className="flex justify-between"><dt className="text-slate-500">{t("Subtotal")}</dt><dd className="tabular text-ink">{fmtMoney(inv.subtotal)}</dd></div>

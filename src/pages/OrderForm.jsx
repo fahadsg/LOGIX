@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
 import { useData } from '../data/store.jsx'
-import { availableQty, todayStr } from '../data/inventory.js'
+import { useAuth } from '../data/auth.jsx'
+import { can } from '../data/roles.js'
+import { availableQty, onHand, todayStr } from '../data/inventory.js'
 import { CITIES } from '../data/mock.js'
 import Field, { inputClass as input } from '../components/Field.jsx'
 import { useT } from '../i18n/index.jsx'
@@ -15,7 +17,10 @@ export default function OrderForm() {
   const nav = useNavigate()
   const data = useData()
   const { orders, orderLines, customers, warehouses, products, locations, saveOrder } = data
-  const tracked = warehouses.filter((w) => locations.some((l) => l.warehouseId === w.id))
+  const { user } = useAuth()
+  const staff = can(user, 'inventory')
+  // Staff ship from warehouses with storage locations; customers from those holding their goods.
+  const tracked = staff ? warehouses.filter((w) => locations.some((l) => l.warehouseId === w.id)) : warehouses
   const existing = id && orders.find((o) => o.id === id)
   const [f, setF] = useState(() => existing
     ? { ...existing, reference: existing.reference || '', notes: existing.notes || '', shipTo: existing.shipTo || '', requiredAt: existing.requiredAt || '' }
@@ -30,7 +35,7 @@ export default function OrderForm() {
   if (existing && existing.status !== 'Open') return <p className="py-16 text-center text-slate-600">{t("Only open orders can be edited.")}</p>
 
   const own = products.filter((p) => p.customerId === f.customerId)
-  const avail = (pid) => (f.warehouseId && pid ? availableQty(data, f.warehouseId, pid, id) : 0)
+  const avail = (pid) => (f.warehouseId && pid ? (staff ? availableQty(data, f.warehouseId, pid, id) : onHand(data, f.warehouseId, pid)) : 0)
   const setLine = (i, k, v) => setLines(lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)))
   const changeCustomer = (e) => { setF({ ...f, customerId: e.target.value }); setLines([{ productId: '', quantity: '' }]) }
 
@@ -38,7 +43,7 @@ export default function OrderForm() {
     e.preventDefault()
     const x = {}
     if (!f.customerId) x.customerId = t('Choose a customer')
-    if (!f.warehouseId) x.warehouseId = t('Set up storage locations first')
+    if (!f.warehouseId) x.warehouseId = t(staff ? 'Set up storage locations first' : 'You have no goods in our warehouses yet.')
     if (!f.destination) x.destination = t('Choose a city')
     const seen = new Set()
     lines.forEach((l, i) => {
@@ -61,9 +66,9 @@ export default function OrderForm() {
   return (
     <form onSubmit={submit} noValidate className="mx-auto max-w-4xl space-y-5">
       <Link to={existing ? `/orders/${id}` : '/orders'} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-ink"><ArrowLeft size={15} className="rtl:rotate-180" /> {t("Orders")}</Link>
-      <h1 className="text-xl font-semibold text-ink">{existing ? t('Edit order {id}', { id }) : t("New order")}</h1>
+      <h1 className="text-xl font-semibold text-ink">{existing ? t('Edit order {id}', { id }) : t(staff ? 'New order' : 'Request a dispatch')}</h1>
 
-      {!tracked.length && (
+      {staff && !tracked.length && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           {t("Orders are picked from storage locations, and no warehouse has any yet.")}{' '}
           <Link to="/inventory?tab=locations" className="font-medium underline">{t("Set up storage locations")}</Link>
@@ -114,7 +119,7 @@ export default function OrderForm() {
               return (
                 <div key={l.id || i} className="grid items-start gap-3 px-5 py-3 sm:grid-cols-[1fr_10rem_auto]">
                   <Field label={t("Product")} error={err[`p${i}`]}
-                    hint={l.productId ? t('{n} available in this warehouse', { n: a.toLocaleString() }) : undefined}>
+                    hint={l.productId ? t(staff ? '{n} available in this warehouse' : '{n} in stock in this warehouse', { n: a.toLocaleString() }) : undefined}>
                     <select className={input} value={l.productId} onChange={(e) => setLine(i, 'productId', e.target.value)}>
                       <option value="">{t("Choose…")}</option>
                       {own.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
@@ -136,7 +141,7 @@ export default function OrderForm() {
 
       <div className="flex justify-end gap-2">
         <Link to={existing ? `/orders/${id}` : '/orders'} className="rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{t("Cancel")}</Link>
-        <button className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{existing ? t("Save order") : t("Create order")}</button>
+        <button className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700">{existing ? t("Save order") : t(staff ? 'Create order' : 'Send request')}</button>
       </div>
     </form>
   )

@@ -40,7 +40,15 @@ export function buildNotifications(data, user) {
       if (isOrderLate(o, today)) out.push({ key: `ord-late:${o.id}`, tone: 'warn', text: ['Order {id} is past its required date', { id: o.id }], to: `/orders/${o.id}` })
       else if (OPEN_ORDER.includes(o.status) && o.requiredAt === today)
         out.push({ key: `ord-today:${o.id}`, tone: 'info', text: ['Order {id} must ship today', { id: o.id }], to: `/orders/${o.id}` })
+      else if (o.status === 'Open') out.push({ key: `ord-open:${o.id}`, tone: 'info', text: ['Order {id} is waiting for a pick list', { id: o.id }], to: `/orders/${o.id}` })
     }
+  }
+  if (user.role === 'customer') {
+    // Your dispatch request went out in the last three days.
+    const since = new Date(Date.now() - 3 * 86400000).toISOString()
+    for (const o of data.orders || [])
+      if (o.status === 'Shipped' && o.shippedAt >= since)
+        out.push({ key: `ord-shipped:${o.id}`, tone: 'info', text: ['Order {id} has shipped', { id: o.id }], to: `/orders/${o.id}` })
   }
   const rank = { bad: 0, warn: 1, info: 2 }
   return out.sort((a, b) => rank[a.tone] - rank[b.tone])

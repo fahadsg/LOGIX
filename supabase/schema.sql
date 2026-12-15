@@ -251,6 +251,27 @@ create table picks (
 );
 create index picks_location_idx on picks(org_id, location_id);
 
+-- ───────────────────────── warehouse billing: service rates and daily storage
+-- storage: per pallet per day · inbound: per pallet received · outbound: per pallet shipped
+create table service_rates (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  code text not null check (code in ('storage', 'inbound', 'outbound')),
+  rate numeric not null check (rate >= 0),
+  primary key (org_id, code)
+);
+
+-- Pallets each customer held on a day (the day's peak). id: '<day>/<customer>'.
+create table storage_days (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  day date not null,
+  customer_id text not null,
+  pallets int not null check (pallets >= 0),
+  primary key (org_id, id),
+  unique (org_id, day, customer_id),
+  foreign key (org_id, customer_id) references customers(org_id, id) on delete cascade
+);
+
 create table invoices (
   org_id uuid not null default my_org() references organizations(id) on delete cascade,
   id text not null,
@@ -264,6 +285,10 @@ create table invoices (
   subtotal numeric not null,
   vat numeric not null,
   total numeric not null,
+  -- warehouse services: storage for the days in the period, handling for receipts and orders (ids in each line's refs)
+  period_from date,
+  period_to date,
+  service_lines jsonb not null default '[]',
   primary key (org_id, id),
   foreign key (org_id, customer_id) references customers(org_id, id)
 );
@@ -327,8 +352,8 @@ begin
       when 'organizations' then 'company' when 'invitations' then 'invitation'
       when 'drivers' then 'driver' when 'warehouses' then 'warehouse'
       when 'products' then 'product' when 'locations' then 'location' when 'stock' then 'stock'
-      when 'receipts' then 'receipt' when 'orders' then 'order' else tg_table_name end,
-    coalesce(r ->> 'id', r ->> 'mode'),
+      when 'receipts' then 'receipt' when 'orders' then 'order' when 'service_rates' then 'rate' else tg_table_name end,
+    coalesce(r ->> 'id', r ->> 'mode', r ->> 'code'),
     tg_op,
     diff
   );
@@ -336,7 +361,7 @@ begin
 end $$;
 
 do $$ declare t text; begin
-  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'products', 'locations', 'stock', 'receipts', 'orders', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
+  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'products', 'locations', 'stock', 'receipts', 'orders', 'customers', 'invoices', 'rate_cards', 'service_rates', 'profiles', 'organizations', 'invitations'] loop
     execute format('create trigger %I after insert or update or delete on %I for each row execute function log_change()', t || '_audit', t);
   end loop;
 end $$;
@@ -353,6 +378,7 @@ begin
   insert into profiles (id, org_id, email, full_name, role)
     values (auth.uid(), oid, (select email from auth.users where id = auth.uid()), trim(full_name), 'admin');
   insert into rate_cards (org_id, mode, base_fee, per_kg) values (oid, 'Road', 45, 0.35), (oid, 'Air', 120, 2.6), (oid, 'Sea', 300, 0.12);
+  insert into service_rates (org_id, code, rate) values (oid, 'storage', 0.85), (oid, 'inbound', 6), (oid, 'outbound', 6);
   return oid;
 end $$;
 
@@ -424,6 +450,41 @@ begin
   return p_shipment;
 end $$;
 
+-- Records the pallets each customer holds today (keeps the day's peak). Billing charges storage per pallet-day.
+-- Days are counted in Riyadh time. Runs nightly through pg_cron when available, and whenever staff open the portal.
+create function public.record_storage(p_org uuid, p_day date) returns int
+  language sql security definer set search_path = public as $$
+  with x as (
+    insert into storage_days (org_id, id, day, customer_id, pallets)
+    select s.org_id, p_day::text || '/' || p.customer_id, p_day, p.customer_id, sum(ceil(s.quantity::numeric / p.units_per_pallet))::int
+      from stock s join products p on p.org_id = s.org_id and p.id = s.product_id
+      where s.org_id = p_org
+      group by s.org_id, p.customer_id
+    on conflict (org_id, id) do update set pallets = greatest(storage_days.pallets, excluded.pallets)
+    returning 1)
+  select count(*)::int from x $$;
+
+create function public.record_storage_day() returns int
+  language plpgsql security definer set search_path = public as $$
+begin
+  if not is_staff() then raise exception 'Only staff can record storage'; end if;
+  return record_storage(my_org(), (now() at time zone 'Asia/Riyadh')::date);
+end $$;
+
+create function public.record_storage_all() returns int
+  language sql security definer set search_path = public as $$
+  select coalesce(sum(record_storage(id, (now() at time zone 'Asia/Riyadh')::date)), 0)::int from organizations $$;
+
+-- Warehouses a customer may see: where their goods, orders or receipts are.
+create function public.my_warehouses() returns setof text
+  language sql stable security definer set search_path = public as $$
+  select l.warehouse_id from stock s
+    join products p on p.org_id = s.org_id and p.id = s.product_id
+    join locations l on l.org_id = s.org_id and l.id = s.location_id
+    where s.org_id = my_org() and p.customer_id = my_customer()
+  union select warehouse_id from orders where org_id = my_org() and customer_id = my_customer()
+  union select warehouse_id from receipts where org_id = my_org() and customer_id = my_customer() $$;
+
 revoke execute on function public.log_change() from public;
 grant execute on function public.create_organization(text, text), public.accept_invitation(), public.complete_receipt(text),
   public.ship_order(text, text, jsonb, timestamptz) to authenticated;
@@ -435,6 +496,18 @@ grant select, insert, update, delete on
   organizations, profiles, customers, drivers, vehicles, warehouses,
   shipments, invoices, rate_cards, invitations, products, locations, stock, receipts, receipt_lines, orders, order_lines, picks to authenticated;
 grant select on audit_log to authenticated;
+-- Internal: never callable by users (Supabase grants execute on new functions to anon and authenticated).
+revoke execute on function public.record_storage(uuid, date), public.record_storage_all() from public;
+do $$ declare r text; begin
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke execute on function public.record_storage(uuid, date), public.record_storage_all() from %I', r);
+    end if;
+  end loop;
+end $$;
+grant execute on function public.record_storage_day(), public.my_warehouses() to authenticated;
+grant select, insert, update, delete on service_rates to authenticated;
+grant select on storage_days to authenticated;
 grant execute on function public.my_org(), public.my_role(), public.my_customer(),
   public.is_staff(), public.is_admin() to authenticated;
 
@@ -458,6 +531,8 @@ alter table receipt_lines enable row level security;
 alter table orders        enable row level security;
 alter table order_lines   enable row level security;
 alter table picks         enable row level security;
+alter table service_rates enable row level security;
+alter table storage_days  enable row level security;
 
 create policy "org read" on organizations for select using (id = my_org());
 create policy "org admin update" on organizations for update using (id = my_org() and is_admin()) with check (id = my_org());
@@ -515,10 +590,38 @@ create policy "receipt lines read" on receipt_lines for select using (org_id = m
   select 1 from receipts r where r.org_id = receipt_lines.org_id and r.id = receipt_lines.receipt_id and r.customer_id = my_customer())));
 create policy "receipt lines staff" on receipt_lines for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 
--- dispatch: staff run it; customers can read their own orders (customer portal comes later)
+-- dispatch: staff run it; customers read their own orders (and request them, below)
 create policy "orders read" on orders for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
 create policy "orders staff" on orders for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 create policy "order lines read" on order_lines for select using (org_id = my_org() and (is_staff() or exists (
   select 1 from orders o where o.org_id = order_lines.org_id and o.id = order_lines.order_id and o.customer_id = my_customer())));
 create policy "order lines staff" on order_lines for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 create policy "picks staff" on picks for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
+
+-- customer portal: customers request dispatches of their own goods and can change or cancel them until picking starts
+create policy "orders customer request" on orders for insert
+  with check (org_id = my_org() and customer_id = my_customer() and status = 'Open' and shipment_id is null and shipped_at is null);
+create policy "orders customer edit" on orders for update
+  using (org_id = my_org() and customer_id = my_customer() and status = 'Open')
+  with check (org_id = my_org() and customer_id = my_customer() and status in ('Open', 'Cancelled') and shipment_id is null and shipped_at is null);
+create policy "order lines customer" on order_lines for all
+  using (org_id = my_org() and exists (select 1 from orders o where o.org_id = order_lines.org_id and o.id = order_lines.order_id and o.customer_id = my_customer() and o.status = 'Open'))
+  with check (org_id = my_org()
+    and exists (select 1 from orders o where o.org_id = order_lines.org_id and o.id = order_lines.order_id and o.customer_id = my_customer() and o.status = 'Open')
+    and exists (select 1 from products p where p.org_id = order_lines.org_id and p.id = order_lines.product_id and p.customer_id = my_customer()));
+create policy "warehouses customer read" on warehouses for select using (org_id = my_org() and id in (select my_warehouses()));
+
+-- warehouse billing
+create policy "service rates read" on service_rates for select using (org_id = my_org() and is_staff());
+create policy "service rates admin" on service_rates for all using (org_id = my_org() and is_admin()) with check (org_id = my_org() and is_admin());
+create policy "storage days read" on storage_days for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
+
+-- Nightly storage snapshot at 23:50 Riyadh time, if pg_cron can be enabled (Supabase: yes). Otherwise the
+-- portal records the day whenever staff open it.
+do $$ begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+    perform cron.schedule('logix-storage-snapshot', '50 20 * * *', 'select public.record_storage_all()');
+  end if;
+exception when others then raise notice 'pg_cron not set up (%): storage is recorded when staff open the portal', sqlerrm;
+end $$;

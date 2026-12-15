@@ -97,8 +97,16 @@
 - **Invoice currency** (SAR or USD) and VAT number validation in Settings and on customers
 - Database: `supabase/migrations/008_einvoicing.sql`
 
+## Phase 12 — Last-mile delivery (Riyadh, Jeddah, Dammam) ✅
+- **Districts ranked by ease of delivery** (easy / medium / hard): expected minutes per delivery from the stop time, access (gated compounds, narrow streets, parking — set by dispatchers), the district's no-answer history and the drive from the warehouse; map and table per city
+- **Driver zones and day routes**: each driver gets a zone of neighbouring districts around the warehouse and as many stops as fit in the shift; the most expensive stops are dropped first and moved to drivers with time left
+- **Same-day second visit**: when nobody answers, the stop returns to the driver's route after the waiting time (default 2 hours), where it costs the least; after the last visit of the day (default 2) or when it no longer fits, it moves to the next day. Districts where customers often don't answer are visited first so a second visit fits
+- **Route sheet** for the driver: stops in order with times, call, delivered / no answer; delivering a shipment's stop marks the shipment delivered
+- Settings: waiting time, visits per day, shift length and start; first-visit success per city and district
+- Database: `supabase/migrations/009_lastmile.sql`
+
 ## Not built yet (ideas for next phases)
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)
-- Real GPS positions on the live map (driver app or telematics integration)
+- Real GPS positions on the live map and real road times for routes (driver app, telematics or a routing service)
 - Online payment of invoices (e.g. Stripe, Moyasar, HyperPay)
 - ZATCA phase 2 (integration): sign invoices with a ZATCA certificate (CSID) and clear / report them through the Fatoora API — needs a server (Supabase Edge Function) and registration with ZATCA

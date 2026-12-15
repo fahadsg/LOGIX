@@ -1,6 +1,7 @@
 import { currentLocale } from '../i18n/locale.js'
 import { allocate, pickId, stockId } from './inventory.js'
 import { VAT_RATE, invoiceTypeFor, partyOf, uuidFrom } from './zatca.js'
+import { STANDARD_DISTRICTS, LASTMILE_CITIES } from './lastmile.js'
 // Deterministic seed data. Used as-is in demo mode and exported to supabase/seed.sql.
 function rng(seed) {
   let s = seed
@@ -131,6 +132,10 @@ export const seedOrganization = {
   postalCode: '12271',
   crNumber: '1010123456',
   currency: 'SAR',
+  deliveryRetryMinutes: 120,
+  deliveryShiftMinutes: 480,
+  deliveryMaxAttempts: 2,
+  deliveryStartTime: '08:00',
   country: 'Saudi Arabia',
   vatNumber: '310123456700003',
   email: 'billing@shipline.example',
@@ -382,3 +387,66 @@ export const seedCountLines = countStock.map((st, i) => ({
   id: `CNT-001/${i + 1}`, countId: 'CNT-001', locationId: st.locationId, productId: st.productId, lot: st.lot, expectedQty: st.quantity,
   countedQty: i < countStock.length / 2 ? st.quantity - (i === 1 ? 6 : 0) : null,
 }))
+
+// ───────── last-mile delivery (Riyadh, Jeddah, Dammam)
+export const seedDistricts = STANDARD_DISTRICTS.map((d) => ({ ...d }))
+// How often nobody answers on the first visit, per district (drives the demo history).
+const NO_ANSWER = { 'RUH-DQ': 0.35, 'RUH-QIRAWAN': 0.28, 'RUH-NARJIS': 0.22, 'JED-BALAD': 0.32, 'JED-OBHUR': 0.3, 'JED-SHATI': 0.2, 'DMM-RAKAH': 0.25 }
+const STREETS = ['King Abdulaziz Rd', 'Prince Sultan St', 'Al Takhassusi St', 'Omar Bin Abdulaziz St', 'Al Imam Saud Rd', 'Tahlia St', 'Al Madinah Rd', 'King Fahd Rd']
+const RECIPIENTS = ['Abdulrahman S.', 'Noura A.', 'Fahad M.', 'Sara K.', 'Mohammed T.', 'Hessa F.', 'Turki B.', 'Lama R.', 'Ibrahim Q.', 'Dana H.']
+const lr = rng(7)
+const lpick = (arr) => arr[Math.floor(lr() * arr.length)]
+const stamp = (d, minutes) => {
+  const x = new Date(`${d}T08:00:00`)
+  return new Date(x.getTime() + minutes * 60000).toISOString()
+}
+const localDate = (offset) => {
+  const x = new Date(TODAY.getTime() + offset * day)
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`
+}
+const parcel = (i, d, extra) => ({
+  id: `DLV-${String(i).padStart(5, '0')}`,
+  shipmentId: null,
+  reference: `PCL-${String(70000 + i * 7)}`,
+  customerId: lpick(['CUS-001', 'CUS-002', 'CUS-003', 'CUS-005', 'CUS-006', 'CUS-008']),
+  city: d.city,
+  districtId: d.id,
+  address: `${1000 + Math.floor(lr() * 8999)} ${lpick(STREETS)}`,
+  recipient: lpick(RECIPIENTS),
+  phone: `+966 5${Math.floor(lr() * 9)} ${String(Math.floor(lr() * 9000000) + 1000000)}`,
+  driverId: null, seq: null, nextAttemptAt: null, deliveredAt: null, ...extra,
+})
+export const seedDeliveries = (() => {
+  const out = []
+  let n = 0
+  // Three weeks of history: delivered (sometimes on a second visit), or moved to the next day.
+  for (let off = -21; off <= -1; off++) {
+    const dayStr = localDate(off)
+    for (let k = 0; k < 24; k++) {
+      const d = lpick(seedDistricts)
+      const p = NO_ANSWER[d.id] ?? 0.08
+      const attempts = []
+      let t = 30 + Math.floor(lr() * 360)
+      const driverId = seedDrivers[Math.floor(lr() * seedDrivers.length)].id
+      while (attempts.length < 2) {
+        const ok = lr() >= p
+        attempts.push({ at: stamp(dayStr, t), result: ok ? 'delivered' : 'no_answer', driverId })
+        if (ok) break
+        t += 125 + Math.floor(lr() * 60)
+      }
+      const done = attempts.at(-1).result === 'delivered'
+      if (!done) attempts.push({ at: stamp(localDate(off + 1), 40 + Math.floor(lr() * 200)), result: 'delivered', driverId })
+      out.push(parcel(++n, d, { day: done ? dayStr : localDate(off + 1), status: 'Delivered', attempts, deliveredAt: attempts.at(-1).at, createdAt: stamp(localDate(off - 1), 0) }))
+    }
+  }
+  // Open stops waiting to be planned: shipments arriving in the three cities and parcels from online shops.
+  for (const s of seedShipments.filter((x) => LASTMILE_CITIES.includes(x.destination) && x.status === 'In transit')) {
+    const d = lpick(seedDistricts.filter((x) => x.city === s.destination))
+    out.push(parcel(++n, d, { shipmentId: s.id, reference: null, customerId: s.customerId, day: null, status: 'Pending', attempts: [], createdAt: TODAY.toISOString() }))
+  }
+  for (const [city, count] of [['Riyadh', 30], ['Jeddah', 14], ['Dammam', 10]]) {
+    const list = seedDistricts.filter((x) => x.city === city)
+    for (let k = 0; k < count; k++) out.push(parcel(++n, lpick(list), { day: null, status: 'Pending', attempts: [], createdAt: TODAY.toISOString() }))
+  }
+  return out
+})()

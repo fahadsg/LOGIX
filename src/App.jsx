@@ -4,6 +4,8 @@ import { useAuth } from './data/auth.jsx'
 import { can } from './data/roles.js'
 import Login from './pages/Login.jsx'
 import Onboarding from './pages/Onboarding.jsx'
+const Deliveries = lazy(() => import('./pages/Deliveries.jsx'))
+const DeliveryRoute = lazy(() => import('./pages/DeliveryRoute.jsx'))
 const Customers = lazy(() => import('./pages/Customers.jsx'))
 const CustomerDetail = lazy(() => import('./pages/CustomerDetail.jsx'))
 const Billing = lazy(() => import('./pages/Billing.jsx'))
@@ -74,6 +76,8 @@ export default function App() {
         <Route path="orders/new" element={<Allow perm="orders"><OrderForm /></Allow>} />
         <Route path="orders/:id" element={<Allow perm="orders"><OrderDetail key="detail" /></Allow>} />
         <Route path="orders/:id/edit" element={<Allow perm="orders"><OrderForm key="edit" /></Allow>} />
+        <Route path="deliveries" element={<Allow perm="deliveries"><Deliveries /></Allow>} />
+        <Route path="deliveries/route/:driverId" element={<Allow perm="deliveries"><DeliveryRoute /></Allow>} />
         <Route path="customers" element={<Allow perm="customers"><Customers /></Allow>} />
         <Route path="customers/:id" element={<Allow perm="customers"><CustomerDetail /></Allow>} />
         <Route path="billing" element={<Allow perm="billing"><Billing /></Allow>} />

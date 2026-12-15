@@ -1,0 +1,16 @@
+import { useT } from '../i18n/index.jsx'
+
+const EASE_TONE = { easy: 'bg-emerald-50 text-emerald-700', normal: 'bg-amber-50 text-amber-800', hard: 'bg-rose-50 text-rose-700' }
+
+export function EaseBadge({ ease }) {
+  const { t } = useT()
+  return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${EASE_TONE[ease]}`}>{t(`ease:${ease}`)}</span>
+}
+
+export function DeliveryBadge({ delivery }) {
+  const { t } = useT()
+  const s = delivery.status
+  const rescheduled = s === 'Pending' && (delivery.attempts || []).length > 0
+  const cls = { Pending: 'bg-slate-100 text-slate-700', Assigned: 'bg-sky-50 text-sky-700', NoAnswer: 'bg-amber-50 text-amber-800', Delivered: 'bg-emerald-50 text-emerald-700', Cancelled: 'bg-slate-100 text-slate-500' }[s]
+  return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${rescheduled ? 'bg-violet-50 text-violet-700' : cls}`}>{rescheduled ? t('delivery:Rescheduled') : t(`delivery:${s}`)}</span>
+}

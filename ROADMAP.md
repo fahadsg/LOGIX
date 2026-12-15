@@ -53,8 +53,16 @@
 - Roles: admin and dispatcher run stock and products; only admins define locations; customers can read their own (UI in phase 4)
 - Database: `supabase/migrations/003_inventory.sql`
 
+## Phase 7 — Warehouse 2: receiving ✅
+- **Receipts** (inbound notices): customer, warehouse, expected date, customer reference, optional inbound shipment, expected products
+- **Counting**: received and damaged quantities per line; short / over against the notice; "received as expected" shortcut
+- **Put-away**: location per line, with automatic suggestions (same product first, then the emptiest bay with room)
+- **Completion** in one database transaction (`complete_receipt`): good units go into stock, the receipt closes, the linked shipment is marked delivered; it cannot run twice
+- Late and due-today receipts appear in notifications; receipt changes in the activity log
+- Saving now writes parent records before children and deletes children first
+- Database: `supabase/migrations/004_receiving.sql`
+
 ## Warehouse — next phases
-- **2. Receiving**: expected inbound (ASN), receive and count against it, put-away to a location, link to the inbound shipment
 - **3. Dispatch**: release orders, pick lists by location, pack and create the outbound shipment, FIFO / FEFO
 - **4. Customer portal & billing**: customers see stock and request releases; storage (pallet-day) and handling fees on invoices
 - **5. Operations**: cycle counts, barcode scanning with the phone camera, stock movement and slow-mover reports, low-stock and expiry alerts

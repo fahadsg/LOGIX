@@ -30,6 +30,17 @@ describe('row mapping', () => {
 describe('persist', () => {
   const prev = seedState()
 
+  it('writes parents before children and deletes children first', async () => {
+    const receipt = { id: 'RCV-9', customerId: 'CUS-001', warehouseId: 'WH-RUH', status: 'Expected' }
+    const line = { id: 'RCV-9/1', receiptId: 'RCV-9', productId: 'PRD-001', expectedQty: 1, receivedQty: 0, damagedQty: 0, locationId: null }
+    const added = { ...prev, receipts: [...prev.receipts, receipt], receiptLines: [...prev.receiptLines, line] }
+    await persist(prev, added)
+    expect(calls.map((c) => c[1])).toEqual(['receipts', 'receipt_lines'])
+    calls.length = 0
+    await persist(added, prev)
+    expect(calls.map((c) => [c[0], c[1]])).toEqual([['delete', 'receipt_lines'], ['delete', 'receipts']])
+  })
+
   it('writes nothing when nothing changed', async () => {
     await persist(prev, { ...prev })
     expect(calls).toEqual([])

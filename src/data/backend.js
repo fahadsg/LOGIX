@@ -4,26 +4,29 @@ import { seedState } from './seed.js'
 export { seedState }
 
 // state key → table name and primary key
+// state key → table name and primary key. Order matters: parents before children (saving follows it).
 export const TABLES = {
-  shipments: { table: 'shipments', pk: 'id' },
-  vehicles: { table: 'vehicles', pk: 'id' },
-  drivers: { table: 'drivers', pk: 'id' },
-  warehouses: { table: 'warehouses', pk: 'id' },
-  products: { table: 'products', pk: 'id' },
-  locations: { table: 'locations', pk: 'id' },
-  stock: { table: 'stock', pk: 'id' },
-  customers: { table: 'customers', pk: 'id' },
-  invoices: { table: 'invoices', pk: 'id' },
-  rateCard: { table: 'rate_cards', pk: 'mode' },
   organizations: { table: 'organizations', pk: 'id' },
   members: { table: 'profiles', pk: 'id' },
   invitations: { table: 'invitations', pk: 'id' },
+  customers: { table: 'customers', pk: 'id' },
+  drivers: { table: 'drivers', pk: 'id' },
+  vehicles: { table: 'vehicles', pk: 'id' },
+  warehouses: { table: 'warehouses', pk: 'id' },
+  products: { table: 'products', pk: 'id' },
+  locations: { table: 'locations', pk: 'id' },
+  shipments: { table: 'shipments', pk: 'id' },
+  stock: { table: 'stock', pk: 'id' },
+  receipts: { table: 'receipts', pk: 'id' },
+  receiptLines: { table: 'receipt_lines', pk: 'id' },
+  invoices: { table: 'invoices', pk: 'id' },
+  rateCard: { table: 'rate_cards', pk: 'mode' },
   // Written by a database trigger in Supabase mode, never by the client.
   auditLog: { table: 'audit_log', pk: 'id', readOnly: true, order: 'at', limit: 300 },
 }
 
 // Tables whose changes appear in the activity log (and their human labels).
-export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
+export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', receipts: 'receipt', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
 const SKIP_FIELDS = new Set(['events', 'orgId', 'updatedAt'])
 
 // Field-level differences between two states, one entry per changed record.
@@ -93,25 +96,36 @@ export async function persist(prev, next) {
     localStorage.setItem(LOCAL_KEY, JSON.stringify(next))
     return
   }
-  const ops = []
+  // Inserts and updates parent tables first, then deletes children first, so foreign keys always hold.
+  const writes = []
+  const deletes = []
   for (const [key, { table, pk, readOnly }] of Object.entries(TABLES)) {
-    if (readOnly || prev[key] === next[key]) continue
+    if (readOnly || !prev[key] || prev[key] === next[key]) continue
     const before = new Map(prev[key].map((r) => [r[pk], r]))
+    const w = []
     for (const row of next[key]) {
       const old = before.get(row[pk])
       if (old === row) continue
-      ops.push(
-        old
-          ? supabase.from(table).update(toRow(row)).eq(snake(pk), row[pk])
-          : supabase.from(table).insert(toRow(row)),
-      )
+      w.push(() => (old
+        ? supabase.from(table).update(toRow(row)).eq(snake(pk), row[pk])
+        : supabase.from(table).insert(toRow(row))))
     }
     const kept = new Set(next[key].map((r) => r[pk]))
-    for (const id of before.keys()) if (!kept.has(id)) ops.push(supabase.from(table).delete().eq(snake(pk), id))
+    const d = [...before.keys()].filter((id) => !kept.has(id)).map((id) => () => supabase.from(table).delete().eq(snake(pk), id))
+    if (w.length) writes.push(w)
+    if (d.length) deletes.unshift(d)
   }
-  const results = await Promise.all(ops)
-  const err = results.find((r) => r.error)?.error
-  if (err) throw new Error(err.message)
+  for (const group of [...writes, ...deletes]) {
+    const results = await Promise.all(group.map((op) => op()))
+    const err = results.find((r) => r.error)?.error
+    if (err) throw new Error(err.message)
+  }
+}
+
+// Calls a database function (Supabase mode only).
+export async function rpc(name, args) {
+  const { error } = await supabase.rpc(name, args)
+  if (error) throw new Error(error.message)
 }
 
 export function resetDemo() {

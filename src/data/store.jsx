@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { loadAll, persist, resetDemo, seedState, diffStates } from './backend.js'
-import { stockId, locationId } from './inventory.js'
+import { loadAll, persist, resetDemo, seedState, diffStates, rpc } from './backend.js'
+import { stockId, locationId, goodQty, OPEN_RECEIPT } from './inventory.js'
 import { timeline, buildInvoice } from './mock.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
@@ -25,6 +25,22 @@ function withQuantity(stock, productId, locId, fn) {
   if (!quantity) return stock.filter((s) => s.id !== id)
   const rec = { ...prev, id, productId, locationId: locId, quantity, updatedAt: new Date().toISOString() }
   return prev ? stock.map((s) => (s.id === id ? rec : s)) : [...stock, rec]
+}
+
+// Counted quantities for an open receipt; the receipt moves to 'Receiving'.
+function applyCount(d, receiptId, edits) {
+  const r = d.receipts.find((x) => x.id === receiptId)
+  if (!r || !OPEN_RECEIPT.includes(r.status)) return d
+  const byId = new Map(edits.map((e) => [e.id, e]))
+  let changed = false
+  const receiptLines = d.receiptLines.map((l) => {
+    const e = byId.get(l.id)
+    if (!e || (e.receivedQty === l.receivedQty && e.damagedQty === l.damagedQty && (e.locationId || null) === l.locationId)) return l
+    changed = true
+    return { ...l, receivedQty: e.receivedQty, damagedQty: e.damagedQty, locationId: e.locationId || null }
+  })
+  if (!changed) return d
+  return { ...d, receiptLines, receipts: r.status === 'Receiving' ? d.receipts : d.receipts.map((x) => (x.id === receiptId ? { ...x, status: 'Receiving' } : x)) }
 }
 
 const nextNumber = (list, prefix) =>
@@ -58,11 +74,12 @@ export function DataProvider({ children }) {
     return () => { live = false }
   }, [user])
 
-  // Apply a change locally right away, then save it. On failure, roll back and show the error.
-  const commit = useCallback(async (fn) => {
+  // Apply a change locally right away, then save it (save defaults to writing the changed rows).
+  // Returns true when saved, false on failure (rolled back, error shown), null when nothing changed.
+  const commit = useCallback(async (fn, save = persist) => {
     const prev = dataRef.current
     let next = fn(prev)
-    if (!next || next === prev) return false
+    if (!next || next === prev) return null
     // Activity log. In Supabase mode a database trigger stores the real entries; these show up immediately.
     const at = new Date().toISOString()
     const entries = diffStates(prev, next).map((e, i) => ({
@@ -73,7 +90,7 @@ export function DataProvider({ children }) {
     setData(next)
     setSaving(true)
     try {
-      await persist(prev, next)
+      await save(prev, next)
       return true
     } catch (e) {
       dataRef.current = prev
@@ -93,6 +110,7 @@ export function DataProvider({ children }) {
     const isFree = (d, vehicleId, exceptShipmentId) =>
       !d.shipments.some((s) => s.vehicleId === vehicleId && s.id !== exceptShipmentId && s.status !== 'Delivered')
     const ownProducts = new Set(mine(data.products || []).map((p) => p.id))
+    const ownReceipts = new Set(mine(data.receipts || []).map((r) => r.id))
     const invoicedIds = new Set(data.invoices.flatMap((i) => i.shipmentIds))
 
     return {
@@ -107,6 +125,8 @@ export function DataProvider({ children }) {
       products: mine(data.products || []),
       stock: user?.role === 'customer' ? (data.stock || []).filter((s) => ownProducts.has(s.productId)) : data.stock || [],
       locations: user?.role === 'customer' ? [] : data.locations || [],
+      receipts: mine(data.receipts || []),
+      receiptLines: user?.role === 'customer' ? (data.receiptLines || []).filter((l) => ownReceipts.has(l.receiptId)) : data.receiptLines || [],
       saving,
       error,
       clearError: () => setError(null),
@@ -132,7 +152,7 @@ export function DataProvider({ children }) {
           const list = prev ? d.shipments.map((s) => (s.id === id ? rec : s)) : [rec, ...d.shipments]
           return { ...d, shipments: list, vehicles: syncVehicles(list, d.vehicles) }
         })
-        return ok ? id : null
+        return ok === false ? null : id
       },
 
       setStatus: (id, status) => commit((d) => {
@@ -173,7 +193,7 @@ export function DataProvider({ children }) {
           if (rec.driverId) vehicles = vehicles.map((v) => (v.id !== id && v.driverId === rec.driverId ? { ...v, driverId: null } : v))
           return { ...d, vehicles }
         })
-        return ok ? id : null
+        return ok === false ? null : id
       },
       // Not while the vehicle is on an open trip. Delivered shipments keep their history without the link.
       deleteVehicle: (id) => commit((d) => {
@@ -191,7 +211,7 @@ export function DataProvider({ children }) {
           const rec = { ...prev, ...input, id }
           return { ...d, drivers: prev ? d.drivers.map((x) => (x.id === id ? rec : x)) : [...d.drivers, rec] }
         })
-        return ok ? id : null
+        return ok === false ? null : id
       },
       deleteDriver: (id) => commit((d) => ({
         ...d,
@@ -205,12 +225,12 @@ export function DataProvider({ children }) {
           const rec = { ...prev, ...input, id }
           return { ...d, warehouses: prev ? d.warehouses.map((w) => (w.id === id ? rec : w)) : [...d.warehouses, rec] }
         })
-        return ok ? id : null
+        return ok === false ? null : id
       },
       // Not while it holds stock. Its empty storage locations go with it (the database cascades the same way).
       deleteWarehouse: (id) => commit((d) => {
         const locs = new Set(d.locations.filter((l) => l.warehouseId === id).map((l) => l.id))
-        if (d.stock.some((s) => locs.has(s.locationId))) return d
+        if (d.stock.some((s) => locs.has(s.locationId)) || d.receipts.some((r) => r.warehouseId === id)) return d
         return { ...d, warehouses: d.warehouses.filter((w) => w.id !== id), locations: d.locations.filter((l) => !locs.has(l.id)) }
       }),
 
@@ -222,9 +242,10 @@ export function DataProvider({ children }) {
           const rec = { ...prev, ...input, id, createdAt: prev?.createdAt || new Date().toISOString() }
           return { ...d, products: prev ? d.products.map((p) => (p.id === id ? rec : p)) : [...d.products, rec] }
         })
-        return ok ? id : null
+        return ok === false ? null : id
       },
-      deleteProduct: (id) => commit((d) => (d.stock.some((s) => s.productId === id) ? d : { ...d, products: d.products.filter((p) => p.id !== id) })),
+      deleteProduct: (id) => commit((d) => (d.stock.some((s) => s.productId === id) || d.receiptLines.some((l) => l.productId === id)
+        ? d : { ...d, products: d.products.filter((p) => p.id !== id) })),
       // Adds the codes that don't exist yet in that warehouse; returns how many were added.
       async addLocations(warehouseId, codes, capacityPallets) {
         const have = new Set(data.locations.map((l) => l.id))
@@ -246,6 +267,61 @@ export function DataProvider({ children }) {
         return { ...d, stock: withQuantity(out, productId, toLoc, (q) => q + quantity) }
       }),
 
+      // ── receiving
+      // Creates or edits an open receipt. lines: [{ id?, productId, expectedQty }]; missing lines are removed.
+      async saveReceipt(input, lines) {
+        const id = input.id || nextNumber(data.receipts, 'RCV').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
+        const ok = await commit((d) => {
+          const prev = d.receipts.find((r) => r.id === id)
+          if (prev && !OPEN_RECEIPT.includes(prev.status)) return d
+          const rec = { status: 'Expected', notes: null, completedAt: null, shipmentId: null, ...prev, ...input, id, createdAt: prev?.createdAt || new Date().toISOString() }
+          const old = new Map(d.receiptLines.filter((l) => l.receiptId === id).map((l) => [l.id, l]))
+          let n = Math.max(0, ...[...old.keys()].map((k) => Number(k.split('/')[1]) || 0))
+          const mineLines = lines.map((l) => {
+            const was = old.get(l.id)
+            if (was && was.productId === l.productId && was.expectedQty === l.expectedQty) return was
+            return was ? { ...was, productId: l.productId, expectedQty: l.expectedQty }
+              : { id: `${id}/${++n}`, receiptId: id, productId: l.productId, expectedQty: l.expectedQty, receivedQty: 0, damagedQty: 0, locationId: null }
+          })
+          return {
+            ...d,
+            receipts: prev ? d.receipts.map((r) => (r.id === id ? rec : r)) : [rec, ...d.receipts],
+            receiptLines: [...d.receiptLines.filter((l) => l.receiptId !== id), ...mineLines],
+          }
+        })
+        return ok === false ? null : id
+      },
+      // Saves counted quantities and put-away locations. edits: [{ id, receivedQty, damagedQty, locationId }]
+      saveCount: (receiptId, edits) => commit((d) => applyCount(d, receiptId, edits)),
+      // Saves the count, then puts good quantities into stock and closes the receipt (one database transaction).
+      async completeReceipt(receiptId, edits) {
+        if ((await commit((d) => applyCount(d, receiptId, edits))) === false) return false
+        const save = isDemo ? persist : async (prev, next) => {
+          await rpc('complete_receipt', { receipt: receiptId })
+          await persist({ shipments: prev.shipments, vehicles: prev.vehicles }, { shipments: next.shipments, vehicles: next.vehicles })
+        }
+        return commit((d) => {
+          const r = d.receipts.find((x) => x.id === receiptId)
+          if (!r || !OPEN_RECEIPT.includes(r.status)) return d
+          const lines = d.receiptLines.filter((l) => l.receiptId === receiptId)
+          const inWarehouse = new Set(d.locations.filter((l) => l.warehouseId === r.warehouseId).map((l) => l.id))
+          if (lines.some((l) => goodQty(l) > 0 && !inWarehouse.has(l.locationId))) return d
+          let stock = d.stock
+          for (const l of lines) if (goodQty(l) > 0) stock = withQuantity(stock, l.productId, l.locationId, (q) => q + goodQty(l))
+          let shipments = d.shipments
+          const s = r.shipmentId && d.shipments.find((x) => x.id === r.shipmentId)
+          if (s && s.status !== 'Delivered')
+            shipments = d.shipments.map((x) => (x.id === s.id ? { ...x, status: 'Delivered', events: timeline('Delivered', new Date(x.createdAt), x.origin, x.destination) } : x))
+          return {
+            ...d, stock, shipments, vehicles: syncVehicles(shipments, d.vehicles),
+            receipts: d.receipts.map((x) => (x.id === receiptId ? { ...x, status: 'Completed', completedAt: new Date().toISOString() } : x)),
+          }
+        }, save)
+      },
+      cancelReceipt: (id) => commit((d) => ({
+        ...d, receipts: d.receipts.map((r) => (r.id === id && OPEN_RECEIPT.includes(r.status) ? { ...r, status: 'Cancelled' } : r)),
+      })),
+
       async saveCustomer(input) {
         const id = input.id || nextNumber(data.customers, 'CUS').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
         const ok = await commit((d) => {
@@ -258,7 +334,7 @@ export function DataProvider({ children }) {
             : d.shipments
           return { ...d, customers, shipments }
         })
-        return ok ? id : null
+        return ok === false ? null : id
       },
 
       // One invoice per customer for delivered shipments that haven't been billed.

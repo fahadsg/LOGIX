@@ -263,6 +263,24 @@ insert into shipments (org_id, id, customer, origin, destination, status, carrie
   ('00000000-0000-4000-8000-000000000001', 'SHP-10352', 'Gulf Pharma', 'Jeddah', 'Manama', 'Delivered', 'Own fleet', 'Air', 334, 21, 4047, '2026-11-15T09:00:00.000Z', '2026-11-17T09:00:00.000Z', null, '[{"label":"Order created","location":"Jeddah","done":true,"at":"2026-11-15T09:00:00.000Z"},{"label":"Picked up","location":"Jeddah","done":true,"at":"2026-11-15T23:24:00.000Z"},{"label":"Departed hub","location":"Jeddah","done":true,"at":"2026-11-16T13:48:00.000Z"},{"label":"Arrived at destination hub","location":"Manama","done":true,"at":"2026-11-17T04:12:00.000Z"},{"label":"Out for delivery","location":"Manama","done":true,"at":"2026-11-17T18:36:00.000Z"},{"label":"Delivered","location":"Manama","done":true,"at":"2026-11-18T09:00:00.000Z"}]'::jsonb, 'CUS-003')
 on conflict do nothing;
 
+insert into receipts (org_id, id, customer_id, warehouse_id, status, reference, shipment_id, expected_at, notes, created_at, completed_at) values
+  ('00000000-0000-4000-8000-000000000001', 'RCV-001', 'CUS-001', 'WH-RUH', 'Completed', 'PO-88213', null, '2026-12-08', null, '2026-12-03T09:00:00.000Z', '2026-12-08T09:00:00.000Z'),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-002', 'CUS-005', 'WH-DOH', 'Receiving', 'NJF-DOH-0412', null, '2026-12-14', null, '2026-12-09T09:00:00.000Z', null),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-003', 'CUS-005', 'WH-RUH', 'Expected', 'ASN-3391', 'SHP-10366', '2026-12-15', null, '2026-12-10T09:00:00.000Z', null),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-004', 'CUS-007', 'WH-RUH', 'Expected', 'FAP-7781', null, '2026-12-12', null, '2026-12-07T09:00:00.000Z', null)
+on conflict do nothing;
+
+insert into receipt_lines (org_id, id, receipt_id, product_id, expected_qty, received_qty, damaged_qty, location_id) values
+  ('00000000-0000-4000-8000-000000000001', 'RCV-001/1', 'RCV-001', 'PRD-001', 600, 600, 0, 'WH-RUH/A-01'),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-001/2', 'RCV-001', 'PRD-002', 400, 392, 8, 'WH-RUH/A-06'),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-002/1', 'RCV-002', 'PRD-008', 450, 450, 0, 'WH-DOH/B-09'),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-002/2', 'RCV-002', 'PRD-009', 350, 0, 0, null),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-003/1', 'RCV-003', 'PRD-008', 240, 0, 0, null),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-003/2', 'RCV-003', 'PRD-009', 360, 0, 0, null),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-004/1', 'RCV-004', 'PRD-011', 192, 0, 0, null),
+  ('00000000-0000-4000-8000-000000000001', 'RCV-004/2', 'RCV-004', 'PRD-012', 288, 0, 0, null)
+on conflict do nothing;
+
 insert into invoices (org_id, id, customer_id, shipment_ids, line_amounts, issued_at, due_at, status, paid_at, subtotal, vat, total) values
   ('00000000-0000-4000-8000-000000000001', 'INV-2026101', 'CUS-001', array['SHP-10408','SHP-10394']::text[], '{"SHP-10408":4488,"SHP-10394":2070}'::jsonb, '2026-12-06T09:00:00.000Z', '2027-01-05T09:00:00.000Z', 'Paid', '2026-12-12T09:00:00.000Z', 6558, 983.7, 7541.7),
   ('00000000-0000-4000-8000-000000000001', 'INV-2026102', 'CUS-002', array['SHP-10422']::text[], '{"SHP-10422":291.75}'::jsonb, '2026-12-02T09:00:00.000Z', '2026-12-17T09:00:00.000Z', 'Unpaid', null, 291.75, 43.76, 335.51),

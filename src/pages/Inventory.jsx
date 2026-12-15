@@ -27,7 +27,7 @@ function Stat({ label, value }) {
 export default function Inventory() {
   const { t } = useT()
   const data = useData()
-  const { products, stock, locations, warehouses, customers, deleteProduct, deleteLocation } = data
+  const { products, stock, locations, warehouses, customers, receiptLines, deleteProduct, deleteLocation } = data
   const { user } = useAuth()
   const admin = can(user, 'inventory:locations')
   const [params, setParams] = useSearchParams()
@@ -166,7 +166,7 @@ export default function Inventory() {
                     <td className="tabular px-4 py-3 text-end text-slate-600">{rows.length}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-end">
                       <IconButton label={t('Edit {name}', { name: p.sku })} onClick={() => setModal({ kind: 'product', initial: p })}><Pencil size={15} /></IconButton>
-                      <IconButton danger label={t('Delete {name}', { name: p.sku })} disabledReason={rows.length ? t("Has stock: cannot delete") : null}
+                      <IconButton danger label={t('Delete {name}', { name: p.sku })} disabledReason={rows.length || receiptLines.some((l) => l.productId === p.id) ? t("Has stock or receipts: cannot delete") : null}
                         onClick={() => setModal({ kind: 'deleteProduct', item: p })}><Trash2 size={15} /></IconButton>
                     </td>
                   </tr>

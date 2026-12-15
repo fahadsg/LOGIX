@@ -168,6 +168,42 @@ create table shipments (
 );
 create index shipments_customer_idx on shipments(org_id, customer_id);
 
+-- ───────────────────────── receiving: inbound notices (ASN) and their lines
+create table receipts (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  customer_id text not null,
+  warehouse_id text not null,
+  shipment_id text,                     -- optional inbound shipment this receipt closes
+  status text not null default 'Expected' check (status in ('Expected', 'Receiving', 'Completed', 'Cancelled')),
+  expected_at date,
+  reference text,                       -- the customer's own reference (PO, invoice …)
+  notes text,
+  created_at timestamptz not null default now(),
+  completed_at timestamptz,
+  primary key (org_id, id),
+  foreign key (org_id, customer_id) references customers(org_id, id),
+  foreign key (org_id, warehouse_id) references warehouses(org_id, id),
+  foreign key (org_id, shipment_id) references shipments(org_id, id) on delete set null (shipment_id)
+);
+
+-- id is '<receipt>/<n>'. Good quantity = received - damaged; it goes to location_id on completion.
+create table receipt_lines (
+  org_id uuid not null default my_org() references organizations(id) on delete cascade,
+  id text not null,
+  receipt_id text not null,
+  product_id text not null,
+  expected_qty int not null default 0 check (expected_qty >= 0),
+  received_qty int not null default 0 check (received_qty >= 0),
+  damaged_qty int not null default 0 check (damaged_qty >= 0 and damaged_qty <= received_qty),
+  location_id text,
+  primary key (org_id, id),
+  foreign key (org_id, receipt_id) references receipts(org_id, id) on delete cascade,
+  foreign key (org_id, product_id) references products(org_id, id),
+  foreign key (org_id, location_id) references locations(org_id, id) on delete set null (location_id)
+);
+create index receipt_lines_receipt_idx on receipt_lines(org_id, receipt_id);
+
 create table invoices (
   org_id uuid not null default my_org() references organizations(id) on delete cascade,
   id text not null,
@@ -243,7 +279,8 @@ begin
       when 'invoices' then 'invoice' when 'rate_cards' then 'rate' when 'profiles' then 'member'
       when 'organizations' then 'company' when 'invitations' then 'invitation'
       when 'drivers' then 'driver' when 'warehouses' then 'warehouse'
-      when 'products' then 'product' when 'locations' then 'location' when 'stock' then 'stock' else tg_table_name end,
+      when 'products' then 'product' when 'locations' then 'location' when 'stock' then 'stock'
+      when 'receipts' then 'receipt' else tg_table_name end,
     coalesce(r ->> 'id', r ->> 'mode'),
     tg_op,
     diff
@@ -252,7 +289,7 @@ begin
 end $$;
 
 do $$ declare t text; begin
-  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'products', 'locations', 'stock', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
+  foreach t in array array['shipments', 'vehicles', 'drivers', 'warehouses', 'products', 'locations', 'stock', 'receipts', 'customers', 'invoices', 'rate_cards', 'profiles', 'organizations', 'invitations'] loop
     execute format('create trigger %I after insert or update or delete on %I for each row execute function log_change()', t || '_audit', t);
   end loop;
 end $$;
@@ -288,15 +325,38 @@ begin
   return p;
 end $$;
 
+-- Completes a receipt in one transaction: good quantities go into stock at their put-away
+-- locations and the receipt is closed. Runs with the caller's rights, so RLS still applies.
+create function public.complete_receipt(receipt text) returns void
+  language plpgsql set search_path = public as $$
+declare r receipts; l receipt_lines; good int;
+begin
+  if not is_staff() then raise exception 'Only staff can receive stock'; end if;
+  select * into r from receipts where id = receipt and org_id = my_org() for update;
+  if not found then raise exception 'Receipt % not found', receipt; end if;
+  if r.status not in ('Expected', 'Receiving') then raise exception 'Receipt % is already %', receipt, lower(r.status); end if;
+  for l in select * from receipt_lines where receipt_id = r.id and org_id = r.org_id loop
+    good := l.received_qty - l.damaged_qty;
+    continue when good <= 0;
+    if l.location_id is null or not exists (select 1 from locations where id = l.location_id and org_id = r.org_id and warehouse_id = r.warehouse_id) then
+      raise exception 'Choose a location in this warehouse for every received line';
+    end if;
+    insert into stock (org_id, id, product_id, location_id, quantity, updated_at)
+      values (r.org_id, l.product_id || '@' || l.location_id, l.product_id, l.location_id, good, now())
+      on conflict (org_id, product_id, location_id) do update set quantity = stock.quantity + excluded.quantity, updated_at = now();
+  end loop;
+  update receipts set status = 'Completed', completed_at = now() where id = r.id and org_id = r.org_id;
+end $$;
+
 revoke execute on function public.log_change() from public;
-grant execute on function public.create_organization(text, text), public.accept_invitation() to authenticated;
+grant execute on function public.create_organization(text, text), public.accept_invitation(), public.complete_receipt(text) to authenticated;
 
 -- ───────────────────────── table privileges (newer Supabase projects grant none by default)
 -- Signed-in users get table access; RLS below decides which rows. anon gets nothing.
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on
   organizations, profiles, customers, drivers, vehicles, warehouses,
-  shipments, invoices, rate_cards, invitations, products, locations, stock to authenticated;
+  shipments, invoices, rate_cards, invitations, products, locations, stock, receipts, receipt_lines to authenticated;
 grant select on audit_log to authenticated;
 grant execute on function public.my_org(), public.my_role(), public.my_customer(),
   public.is_staff(), public.is_admin() to authenticated;
@@ -316,6 +376,8 @@ alter table audit_log     enable row level security;
 alter table products    enable row level security;
 alter table locations   enable row level security;
 alter table stock       enable row level security;
+alter table receipts      enable row level security;
+alter table receipt_lines enable row level security;
 
 create policy "org read" on organizations for select using (id = my_org());
 create policy "org admin update" on organizations for update using (id = my_org() and is_admin()) with check (id = my_org());
@@ -365,3 +427,10 @@ create policy "locations admin" on locations for all using (org_id = my_org() an
 create policy "stock read" on stock for select using (org_id = my_org() and (is_staff() or exists (
   select 1 from products p where p.org_id = stock.org_id and p.id = stock.product_id and p.customer_id = my_customer())));
 create policy "stock staff" on stock for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
+
+-- receiving: staff run it; customers can read their own receipts (customer portal comes later)
+create policy "receipts read" on receipts for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
+create policy "receipts staff" on receipts for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
+create policy "receipt lines read" on receipt_lines for select using (org_id = my_org() and (is_staff() or exists (
+  select 1 from receipts r where r.org_id = receipt_lines.org_id and r.id = receipt_lines.receipt_id and r.customer_id = my_customer())));
+create policy "receipt lines staff" on receipt_lines for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());

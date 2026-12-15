@@ -20,6 +20,9 @@ const Warehouses = lazy(() => import('./pages/Warehouses.jsx'))
 const LiveMap = lazy(() => import('./pages/LiveMap.jsx'))
 const Inventory = lazy(() => import('./pages/Inventory.jsx'))
 const ProductDetail = lazy(() => import('./pages/ProductDetail.jsx'))
+const Receiving = lazy(() => import('./pages/Receiving.jsx'))
+const ReceiptForm = lazy(() => import('./pages/ReceiptForm.jsx'))
+const ReceiptDetail = lazy(() => import('./pages/ReceiptDetail.jsx'))
 
 function RequireAuth({ children }) {
   const { user, ready } = useAuth()
@@ -52,6 +55,10 @@ export default function App() {
         <Route path="warehouses" element={<Allow perm="warehouses"><Warehouses /></Allow>} />
         <Route path="inventory" element={<Allow perm="inventory"><Inventory /></Allow>} />
         <Route path="inventory/products/:id" element={<Allow perm="inventory"><ProductDetail /></Allow>} />
+        <Route path="receiving" element={<Allow perm="inventory"><Receiving /></Allow>} />
+        <Route path="receiving/new" element={<Allow perm="inventory"><ReceiptForm /></Allow>} />
+        <Route path="receiving/:id" element={<Allow perm="inventory"><ReceiptDetail key="detail" /></Allow>} />
+        <Route path="receiving/:id/edit" element={<Allow perm="inventory"><ReceiptForm key="edit" /></Allow>} />
         <Route path="customers" element={<Allow perm="customers"><Customers /></Allow>} />
         <Route path="customers/:id" element={<Allow perm="customers"><CustomerDetail /></Allow>} />
         <Route path="billing" element={<Allow perm="billing"><Billing /></Allow>} />

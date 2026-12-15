@@ -41,7 +41,7 @@ export default function Warehouses() {
         {warehouses.map((w) => {
           const tracked = isTracked(data, w.id)
           const used = warehousePallets(data, w)
-          const holdsStock = tracked && used > 0
+          const holdsStock = (tracked && used > 0) || data.receipts.some((r) => r.warehouseId === w.id)
           const pct = w.capacityPallets ? Math.round((used / w.capacityPallets) * 100) : 0
           const inbound = shipments.filter((s) => s.destination === w.city && ['In transit', 'Delayed', 'Picked up'].includes(s.status))
           const outbound = shipments.filter((s) => s.origin === w.city && ['Pending', 'Picked up'].includes(s.status))
@@ -58,7 +58,7 @@ export default function Warehouses() {
                   {edit && (
                     <>
                       <button onClick={() => setForm({ initial: w })} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-ink" aria-label={t('Edit {name}', { name: w.name })}><Pencil size={15} /></button>
-                      <button onClick={() => setRemoving(w)} disabled={holdsStock} title={holdsStock ? t("Holds stock: cannot delete") : undefined}
+                      <button onClick={() => setRemoving(w)} disabled={holdsStock} title={holdsStock ? t("Has stock or receipts: cannot delete") : undefined}
                         className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-400" aria-label={t('Delete {name}', { name: w.name })}><Trash2 size={15} /></button>
                     </>
                   )}

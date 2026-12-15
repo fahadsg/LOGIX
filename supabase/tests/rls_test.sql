@@ -24,6 +24,8 @@ create function pg_temp.blocked(stmt text) returns boolean language plpgsql as $
 declare n int;
 begin execute stmt; get diagnostics n = row_count; return n = 0;
 exception when insufficient_privilege or check_violation or others then return true; end $$;
+create function pg_temp.raises(stmt text) returns boolean language plpgsql as $$
+begin execute stmt; return false; exception when others then return true; end $$;
 
 -- ── customer
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000c');
@@ -38,6 +40,8 @@ select pg_temp.expect((select count(*) from stock s where not exists (select 1 f
 select pg_temp.expect((select count(*) from locations) = 0, 'customer cannot see storage locations');
 select pg_temp.expect(pg_temp.blocked($$update stock set quantity = 1$$), 'customer cannot change stock');
 select pg_temp.expect(pg_temp.blocked($$insert into products (id, customer_id, sku, name) values ('PRD-C1', 'CUS-003', 'X', 'X')$$), 'customer cannot add products');
+select pg_temp.expect((select count(*) from receipts where customer_id <> 'CUS-003') = 0, 'customer sees only own receipts');
+select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-002')$$), 'customer cannot complete receipts');
 insert into shipments (id, customer_id, customer, origin, destination, mode, weight_kg) values ('SHP-T1', 'CUS-003', 'Gulf Pharma', 'Riyadh', 'Jeddah', 'Road', 10);
 select pg_temp.expect((select org_id from shipments where id = 'SHP-T1') = '00000000-0000-4000-8000-000000000001', 'booking gets org_id from default');
 select pg_temp.expect(pg_temp.blocked($$insert into shipments (id, customer_id, customer, origin, destination, status, mode, weight_kg) values ('SHP-T2','CUS-003','x','Riyadh','Jeddah','Delivered','Road',1)$$), 'customer cannot insert non-pending');
@@ -65,6 +69,22 @@ select pg_temp.expect(pg_temp.blocked($$insert into locations (id, warehouse_id,
 select pg_temp.expect(pg_temp.blocked($$delete from products where id = 'PRD-D1'$$), 'product with stock cannot be deleted');
 select pg_temp.expect(pg_temp.blocked($$insert into stock (id, product_id, location_id, quantity) values ('x', 'PRD-D1', 'WH-RUH/D-09', -1)$$), 'negative stock is rejected');
 select pg_temp.expect((select count(*) from audit_log where entity = 'stock' and entity_id = 'PRD-D1@WH-RUH/D-10') = 0, 'only admins read the log (dispatcher sees none)');
+-- receiving
+select pg_temp.expect((select count(*) from receipts) = 4, 'dispatcher sees receipts');
+select complete_receipt('RCV-002');
+select pg_temp.expect((select status from receipts where id = 'RCV-002') = 'Completed', 'completing closes the receipt');
+select pg_temp.expect((select quantity from stock where id = 'PRD-008@WH-DOH/B-09') = 450, 'completing puts good stock away');
+select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-002')$$), 'a receipt cannot be completed twice');
+insert into receipts (id, customer_id, warehouse_id) values ('RCV-T1', 'CUS-007', 'WH-RUH');
+insert into receipt_lines (id, receipt_id, product_id, expected_qty, received_qty, damaged_qty) values ('RCV-T1/1', 'RCV-T1', 'PRD-011', 48, 50, 2);
+select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-T1')$$), 'received lines need a location');
+update receipt_lines set location_id = 'WH-DOH/B-10' where id = 'RCV-T1/1';
+select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-T1')$$), 'location must be in the receipt warehouse');
+select pg_temp.expect((select status from receipts where id = 'RCV-T1') = 'Expected', 'a failed completion changes nothing');
+update receipt_lines set location_id = 'WH-RUH/D-09' where id = 'RCV-T1/1';
+select pg_temp.expect(pg_temp.blocked($$update receipt_lines set damaged_qty = 60 where id = 'RCV-T1/1'$$), 'damaged cannot exceed received');
+select complete_receipt('RCV-T1');
+select pg_temp.expect((select quantity from stock where id = 'PRD-011@WH-RUH/D-09') = 48, 'damaged units stay out of stock');
 
 -- ── admin
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
@@ -88,6 +108,8 @@ select pg_temp.expect((select driver_id from vehicles where id = 'TRK-T1') is nu
 select pg_temp.expect(not pg_temp.blocked($$delete from vehicles where id = 'TRK-T1'$$), 'admin can delete vehicles');
 select pg_temp.expect(not pg_temp.blocked($$delete from warehouses where id = 'WH-T1'$$), 'admin can delete warehouses');
 select pg_temp.expect((select count(*) from audit_log where entity = 'stock' and entity_id = 'PRD-D1@WH-RUH/D-10' and action = 'UPDATE' and changes ? 'quantity' and not changes ? 'updated_at') = 1, 'stock change logged without updated_at noise');
+select pg_temp.expect((select count(*) from audit_log where entity = 'receipt' and entity_id = 'RCV-002' and changes ? 'status') = 1, 'receipt completion is logged');
+select pg_temp.expect(pg_temp.raises($$delete from warehouses where id = 'WH-DOH'$$) or (select count(*) from warehouses where id = 'WH-DOH') = 1, 'warehouse with receipts is kept');
 insert into locations (id, warehouse_id, code) values ('WH-JED/A-01', 'WH-JED', 'A-01');
 select pg_temp.expect(pg_temp.blocked($$delete from locations where id = 'WH-RUH/D-10'$$), 'location with stock cannot be deleted');
 select pg_temp.expect(pg_temp.blocked($$delete from warehouses where id = 'WH-RUH'$$), 'warehouse with stock cannot be deleted');
@@ -109,6 +131,8 @@ select create_organization('Rival Freight', 'Rival Owner');
 select pg_temp.expect((select count(*) from shipments) = 0, 'new org sees no other org shipments');
 select pg_temp.expect((select count(*) from customers) = 0, 'new org sees no other org customers');
 select pg_temp.expect((select count(*) from stock) = 0 and (select count(*) from products) = 0 and (select count(*) from locations) = 0, 'new org sees no other org inventory');
+select pg_temp.expect((select count(*) from receipts) = 0 and (select count(*) from receipt_lines) = 0, 'new org sees no other org receipts');
+select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-003')$$), 'cannot complete another org receipt');
 select pg_temp.expect((select count(*) from organizations) = 1 and (select name from organizations) = 'Rival Freight', 'new org sees only itself');
 select pg_temp.expect((select count(*) from rate_cards) = 3, 'new org gets default rates');
 insert into customers (id, name) values ('CUS-001', 'Rival Customer');

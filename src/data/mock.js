@@ -67,6 +67,8 @@ export const weeklyVolume = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].ma
 
 export const fmtDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString(currentLocale(), { day: '2-digit', month: 'short' }) : '—'
+// A calendar day stored as YYYY-MM-DD (read at noon so no time zone shifts the day).
+export const fmtDay = (d) => (d ? fmtDate(`${d}T12:00:00`) : '—')
 export const fmtDateTime = (iso) =>
   iso ? new Date(iso).toLocaleString(currentLocale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
 
@@ -233,3 +235,27 @@ export const seedStock = Object.keys(LAYOUT).flatMap((wid, wi) => {
     return { id: `${p.id}@${l.id}`, productId: p.id, locationId: l.id, quantity: pallets[i] * p.unitsPerPallet, updatedAt: '2026-12-10T09:00:00.000Z' }
   })
 })
+
+// ───────── receiving (warehouse phase 2)
+export const RECEIPT_STATUSES = ['Expected', 'Receiving', 'Completed', 'Cancelled']
+const dateOnly = (offsetDays) => new Date(TODAY.getTime() + offsetDays * day).toISOString().slice(0, 10)
+const inbound = seedShipments.find((s) => s.destination === 'Riyadh' && s.status !== 'Delivered' && seedProducts.some((p) => p.customerId === s.customerId))
+const receiptSpec = [
+  // id, customer, warehouse, status, expected (days from today), reference, lines [product, expected, received, damaged, location]
+  ['RCV-001', 'CUS-001', 'WH-RUH', 'Completed', -6, 'PO-88213', [['PRD-001', 600, 600, 0, 'WH-RUH/A-01'], ['PRD-002', 400, 392, 8, 'WH-RUH/A-06']]],
+  ['RCV-002', 'CUS-005', 'WH-DOH', 'Receiving', 0, 'NJF-DOH-0412', [['PRD-008', 450, 450, 0, 'WH-DOH/B-09'], ['PRD-009', 350, 0, 0, null]]],
+  ['RCV-003', inbound?.customerId || 'CUS-003', 'WH-RUH', 'Expected', 1, 'ASN-3391',
+    seedProducts.filter((p) => p.customerId === (inbound?.customerId || 'CUS-003')).map((p, i) => [p.id, 240 + i * 120, 0, 0, null])],
+  ['RCV-004', 'CUS-007', 'WH-RUH', 'Expected', -2, 'FAP-7781', [['PRD-011', 192, 0, 0, null], ['PRD-012', 288, 0, 0, null]]],
+]
+export const seedReceipts = receiptSpec.map(([id, customerId, warehouseId, status, offset, reference]) => ({
+  id, customerId, warehouseId, status, reference,
+  shipmentId: id === 'RCV-003' ? inbound?.id || null : null,
+  expectedAt: dateOnly(offset), notes: null,
+  createdAt: new Date(TODAY.getTime() + (offset - 5) * day).toISOString(),
+  completedAt: status === 'Completed' ? new Date(TODAY.getTime() + offset * day).toISOString() : null,
+}))
+export const seedReceiptLines = receiptSpec.flatMap(([rid, , , , , , lines]) =>
+  lines.map(([productId, expectedQty, receivedQty, damagedQty, locationId], i) => ({
+    id: `${rid}/${i + 1}`, receiptId: rid, productId, expectedQty, receivedQty, damagedQty, locationId,
+  })))

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Route as RouteIcon, Plus, MapPinned } from 'lucide-react'
+import { Route as RouteIcon, Plus, MapPinned, MessageCircle } from 'lucide-react'
 import { MapContainer, TileLayer, CircleMarker, Tooltip } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import { useData } from '../data/store.jsx'
@@ -8,10 +8,11 @@ import { useAuth } from '../data/auth.jsx'
 import { can } from '../data/roles.js'
 import { todayStr } from '../data/inventory.js'
 import {
-  LASTMILE_CITIES, DEPOTS, ACCESS, districtProfiles, routeTimes, settingsOf, clockAt, compassOf, bearing, OPEN_DELIVERY, minutesAfterStart, nextDay,
+  LASTMILE_CITIES, DEPOTS, ACCESS, districtProfiles, routeTimes, settingsOf, clockAt, compassOf, bearing, OPEN_DELIVERY, minutesAfterStart, nextDay, confirmMessage, waLink,
 } from '../data/lastmile.js'
 import Modal from '../components/Modal.jsx'
-import { EaseBadge, DeliveryBadge } from '../components/DeliveryBadge.jsx'
+import { EaseBadge, DeliveryBadge, ConfirmBadge } from '../components/DeliveryBadge.jsx'
+import { fmtDay } from '../data/mock.js'
 import { useDistrictName } from '../i18n/useDistrictName.js'
 import { useT } from '../i18n/index.jsx'
 
@@ -173,6 +174,77 @@ function Districts({ city }) {
   )
 }
 
+// WhatsApp confirmations: each customer gets a private link to confirm the address and a time, or move the day.
+function Confirmations({ city, day }) {
+  const { t } = useT()
+  const { deliveries, customers, organization, prepareConfirmations, refreshDeliveries } = useData()
+  const [list, setList] = useState(null)
+  const [opened, setOpened] = useState(() => new Set())
+  const [copied, setCopied] = useState(null)
+  const mine = deliveries.filter((d) => d.city === city && OPEN_DELIVERY.includes(d.status) && (d.day === day || (!d.day && d.status === 'Pending')))
+  const postponed = deliveries.filter((d) => d.city === city && d.confirmStatus === 'postponed' && d.status === 'Pending' && d.day > day).length
+  const n = (c) => mine.filter((d) => d.confirmStatus === c).length
+  const noPhone = mine.filter((d) => !d.phone).length
+  const toSend = mine.filter((d) => d.phone && !['confirmed', 'postponed'].includes(d.confirmStatus)).length
+  const company = organization.name || organization.legalName
+  const message = (d, token) => confirmMessage({
+    recipient: d.recipient, company, store: customers.find((c) => c.id === d.customerId)?.name,
+    reference: d.shipmentId || d.reference, day: d.day ? fmtDay(d.day) : 'قريباً', link: `${window.location.origin}/c/${token}`,
+  })
+  return (
+    <section aria-label={t('Customer confirmations')} className="rounded-lg border border-slate-200 bg-white p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-ink">{t('Customer confirmations')}</h2>
+          <p className="mt-1 text-xs text-slate-500">{t('Send each customer a WhatsApp message (best the evening before) to confirm the address and choose a time, or move the delivery to another day. Answers update the routes; the driver is not involved.')}</p>
+        </div>
+        <div className="flex gap-2">
+          <button onClick={refreshDeliveries} className="rounded-md border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{t('Refresh answers')}</button>
+          <button disabled={!toSend} onClick={async () => setList(await prepareConfirmations({ city, day }))}
+            className="inline-flex items-center gap-2 rounded-md bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-40">
+            <MessageCircle size={16} /> {t('WhatsApp messages ({n})', { n: toSend })}
+          </button>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        <span className="text-emerald-700">{t('{n} confirmed', { n: n('confirmed') })}</span>
+        <span className="text-slate-600">{t('{n} waiting for an answer', { n: n('sent') })}</span>
+        <span className="text-violet-700">{t('{n} moved to another day', { n: postponed })}</span>
+        <span className="text-slate-500">{t('{n} not sent', { n: mine.filter((d) => !d.confirmStatus).length })}</span>
+        {noPhone > 0 && <span className="text-rose-700">{t('{n} without a phone number', { n: noPhone })}</span>}
+      </div>
+      {list && (
+        <Modal title={t('WhatsApp messages')} onClose={() => setList(null)}>
+          <p className="mb-3 text-xs text-slate-500">{t('Open each chat and press send. Automatic sending comes with a WhatsApp Business account.')}</p>
+          <ul aria-label={t('Messages to send')} className="max-h-[60vh] divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-200">
+            {list.map(({ delivery: d, token }) => {
+              const text = message(d, token)
+              const href = waLink(d.phone, text)
+              return (
+                <li key={d.id} aria-label={d.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-ink"><bdi>{d.recipient}</bdi></div>
+                    <div className="text-xs text-slate-500" dir="ltr">{d.phone} · {d.id}</div>
+                  </div>
+                  {href
+                    ? <a href={href} target="_blank" rel="noreferrer" onClick={() => setOpened(new Set([...opened, d.id]))}
+                        className={`rounded-md px-3 py-1.5 text-xs font-medium ${opened.has(d.id) ? 'bg-slate-100 text-slate-600' : 'bg-emerald-600 text-white hover:bg-emerald-700'}`}>
+                        {opened.has(d.id) ? t('Opened') : t('Open WhatsApp')}
+                      </a>
+                    : <span className="text-xs text-rose-700">{t('Check the phone number')}</span>}
+                  <button type="button" onClick={async () => { await navigator.clipboard?.writeText(text); setCopied(d.id) }}
+                    className="rounded-md border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50">{copied === d.id ? t('Copied') : t('Copy')}</button>
+                  <a href={`/c/${token}`} target="_blank" rel="noreferrer" className="text-xs text-brand-700 hover:underline">{t('Link')}</a>
+                </li>
+              )
+            })}
+          </ul>
+        </Modal>
+      )}
+    </section>
+  )
+}
+
 function Routes({ city, day }) {
   const { t } = useT()
   const { deliveries, districts, drivers, vehicles, planDeliveries, setDeliveryDistrict, cancelDelivery, organization } = useData()
@@ -215,6 +287,8 @@ function Routes({ city, day }) {
         ))}
       </div>
       <p className="text-xs text-slate-500">{t('Delivered on the first visit in {city}: {pct}', { city: t(city), pct: pct(firstOk) })}</p>
+
+      <Confirmations city={city} day={day} />
 
       <section className="rounded-lg border border-slate-200 bg-white p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -285,7 +359,7 @@ function Routes({ city, day }) {
         </div>
         <table aria-label={t('Stops to plan')} className="mt-2 w-full min-w-[720px] text-start text-sm">
           <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-            <tr>{['Stop', 'Shipment / parcel', 'Recipient', 'District', 'Status', ''].map((h) => <th key={h} className="px-4 py-2 text-start font-medium">{h && t(h)}</th>)}</tr>
+            <tr>{['Stop', 'Shipment / parcel', 'Recipient', 'District', 'Status', 'Confirmation', ''].map((h) => <th key={h} className="px-4 py-2 text-start font-medium">{h && t(h)}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {unplanned.map((d) => (
@@ -301,10 +375,11 @@ function Routes({ city, day }) {
                   </select>
                 </td>
                 <td className="px-4 py-2"><DeliveryBadge delivery={d} /></td>
+                <td className="px-4 py-2"><ConfirmBadge delivery={d} /></td>
                 <td className="px-4 py-2 text-end"><button onClick={() => cancelDelivery(d.id)} className="text-xs text-slate-500 hover:text-rose-700">{t('Cancel stop')}</button></td>
               </tr>
             ))}
-            {!unplanned.length && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">{t('Every stop is on a route.')}</td></tr>}
+            {!unplanned.length && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">{t('Every stop is on a route.')}</td></tr>}
           </tbody>
         </table>
         {later.length > 0 && <p className="px-5 py-3 text-xs text-slate-500">{t('{n} stops are moved to a later day.', { n: later.length })}</p>}

@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { loadAll, persist, resetDemo, seedState, diffStates, rpc, needsUpgrade } from './backend.js'
+import { loadAll, loadTable, persist, resetDemo, seedState, diffStates, rpc, needsUpgrade } from './backend.js'
 import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId, warehouseOf, customerPallets, todayStr } from './inventory.js'
 import { unbilledServices, dayBefore } from './billing.js'
 import { timeline, buildInvoice, setCurrency } from './mock.js'
 import { activeInvoices, buildCreditNote, newUuid } from './zatca.js'
-import { planDay, retrySlot, settingsOf, attemptsOn, localDay, nextDay, minutesAfterStart, OPEN_DELIVERY, STANDARD_DISTRICTS } from './lastmile.js'
+import { planDay, retrySlot, settingsOf, attemptsOn, localDay, nextDay, minutesAfterStart, OPEN_DELIVERY, STANDARD_DISTRICTS, newToken } from './lastmile.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
 import { useT } from '../i18n/index.jsx'
@@ -677,6 +677,7 @@ export function DataProvider({ children }) {
           shipmentId: null, reference: null, address: '', recipient: '', phone: '', ...x,
           id: isDemo ? `DLV-${String(base + i + 1).padStart(5, '0')}` : `DLV-${stampId}${String(i).padStart(3, '0')}`,
           day: null, driverId: null, seq: null, status: 'Pending', attempts: [], nextAttemptAt: null, deliveredAt: null,
+          confirmToken: null, confirmStatus: null, confirmSentAt: null, confirmedAt: null, timeWindow: null, locationLat: null, locationLng: null, customerNote: null,
           createdAt: new Date().toISOString(),
         }))
         return { ...d, deliveries: [...(d.deliveries || []), ...added] }
@@ -753,6 +754,34 @@ export function DataProvider({ children }) {
         return ok === false ? null : outcome
       },
 
+      // Fetches the latest stops (customers' answers arrive from their confirmation links).
+      async refreshDeliveries() {
+        try {
+          const rows = await loadTable('deliveries')
+          if (!rows) return
+          const next = { ...dataRef.current, deliveries: rows }
+          dataRef.current = next
+          setData(next)
+        } catch (e) { setError(e.message) }
+      },
+
+      // Gives every open stop of a city's day that has a phone number a private confirmation link (once).
+      // Returns the stops to message: [{ delivery, token }].
+      async prepareConfirmations({ city, day }) {
+        const d = dataRef.current
+        const due = (x) => x.city === city && OPEN_DELIVERY.includes(x.status) && x.phone && (x.day === day || (!x.day && x.status === 'Pending'))
+          && x.confirmStatus !== 'confirmed' && x.confirmStatus !== 'postponed'
+        const list = (d.deliveries || []).filter(due)
+        const tokens = new Map(list.map((x) => [x.id, x.confirmToken || newToken()]))
+        const sentAt = new Date().toISOString()
+        const ok = await commit((x) => ({
+          ...x,
+          deliveries: x.deliveries.map((y) => (tokens.has(y.id) && !y.confirmToken
+            ? { ...y, confirmToken: tokens.get(y.id), confirmStatus: 'sent', confirmSentAt: sentAt } : y)),
+        }))
+        return ok === false ? null : list.map((x) => ({ delivery: dataRef.current.deliveries.find((y) => y.id === x.id), token: tokens.get(x.id) }))
+      },
+
       cancelDelivery: (id) => commit((d) => ({
         ...d, deliveries: d.deliveries.map((x) => (x.id === id && OPEN_DELIVERY.includes(x.status) ? { ...x, status: 'Cancelled', driverId: null, seq: null } : x)),
       })),
@@ -796,7 +825,7 @@ export function DataProvider({ children }) {
         ? resetAll
         : null,
     }
-  }, [data, user, saving, error, commit, resetAll])
+  }, [data, user, saving, error, commit, resetAll, setData])
 
   if (error && !data && !user?.needsOnboarding) {
     if (needsUpgrade(error)) {

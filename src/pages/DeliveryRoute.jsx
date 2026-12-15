@@ -3,9 +3,9 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Check, PhoneOff, Phone, Printer } from 'lucide-react'
 import { useData } from '../data/store.jsx'
 import { todayStr } from '../data/inventory.js'
-import { districtProfiles, routeTimes, settingsOf, clockAt, minutesAfterStart } from '../data/lastmile.js'
+import { districtProfiles, routeTimes, settingsOf, clockAt, minutesAfterStart, withWindow } from '../data/lastmile.js'
 import { fmtDateTime } from '../data/mock.js'
-import { DeliveryBadge } from '../components/DeliveryBadge.jsx'
+import { DeliveryBadge, ConfirmBadge } from '../components/DeliveryBadge.jsx'
 import { useDistrictName } from '../i18n/useDistrictName.js'
 import { useT } from '../i18n/index.jsx'
 
@@ -33,7 +33,7 @@ export default function DeliveryRoute() {
   const isToday = day === todayStr()
   const nowMin = isToday ? Math.max(0, minutesAfterStart(now, settings.startTime)) : 0
   const lastDone = [...done].sort((a, b) => (a.deliveredAt || '').localeCompare(b.deliveredAt || '')).at(-1)
-  const times = routeTimes(city, open.map((d) => ({ districtId: d.districtId, notBefore: notBefore(d), secondVisit: d.status === 'NoAnswer' })), profiles,
+  const times = routeTimes(city, open.map((d) => withWindow({ districtId: d.districtId, timeWindow: d.timeWindow, notBefore: notBefore(d), secondVisit: d.status === 'NoAnswer' }, settings)), profiles,
     isToday && lastDone ? { from: lastDone.districtId, start: nowMin } : { start: isToday ? nowMin : 0 })
 
   const act = async (d, result) => {
@@ -73,6 +73,11 @@ export default function DeliveryRoute() {
                   </div>
                   <div className="mt-1 text-sm text-slate-700"><bdi>{d.recipient}</bdi> · <bdi>{d.address}</bdi></div>
                   <div className="mt-0.5 text-xs text-slate-500">{d.id} · {d.shipmentId || d.reference}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <ConfirmBadge delivery={d} />
+                    {d.customerNote && <span className="text-xs text-slate-600">“<bdi>{d.customerNote}</bdi>”</span>}
+                    {d.locationLat != null && <a href={`https://maps.google.com/?q=${d.locationLat},${d.locationLng}`} target="_blank" rel="noreferrer" className="text-xs font-medium text-brand-700 hover:underline">{t('Customer location')}</a>}
+                  </div>
                   {due && <div className="mt-1 text-xs font-medium text-amber-800">{waitUntil ? t('Second visit after {time}', { time: new Date(d.nextAttemptAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }) : t('Second visit due now')}</div>}
                   {(d.attempts || []).length > 0 && (
                     <ul className="mt-1 text-xs text-slate-500">

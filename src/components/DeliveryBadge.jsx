@@ -14,3 +14,16 @@ export function DeliveryBadge({ delivery }) {
   const cls = { Pending: 'bg-slate-100 text-slate-700', Assigned: 'bg-sky-50 text-sky-700', NoAnswer: 'bg-amber-50 text-amber-800', Delivered: 'bg-emerald-50 text-emerald-700', Cancelled: 'bg-slate-100 text-slate-500' }[s]
   return <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${rescheduled ? 'bg-violet-50 text-violet-700' : cls}`}>{rescheduled ? t('delivery:Rescheduled') : t(`delivery:${s}`)}</span>
 }
+
+// The customer's answer to the confirmation message.
+export function ConfirmBadge({ delivery }) {
+  const { t } = useT()
+  const c = delivery.confirmStatus
+  if (!c) return <span className="text-xs text-slate-400">{t('confirm:none')}</span>
+  const cls = { sent: 'bg-slate-100 text-slate-600', confirmed: 'bg-emerald-50 text-emerald-700', postponed: 'bg-violet-50 text-violet-700' }[c]
+  return (
+    <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${cls}`}>
+      {t(`confirm:${c}`)}{c === 'confirmed' && delivery.timeWindow && ` · ${t(`window:${delivery.timeWindow}`)}`}
+    </span>
+  )
+}

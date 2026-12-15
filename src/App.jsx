@@ -1,3 +1,4 @@
+import ConfirmDelivery from './pages/ConfirmDelivery.jsx'
 import { lazy } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from './data/auth.jsx'
@@ -52,6 +53,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="login" element={<Login />} />
+      <Route path="c/:token" element={<ConfirmDelivery />} />
       <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<Dashboard />} />
         <Route path="shipments" element={<Shipments />} />

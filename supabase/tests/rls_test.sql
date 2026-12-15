@@ -280,4 +280,28 @@ do $$ begin perform create_organization('Second', 'Again'); raise exception 'FAI
 -- ── anonymous
 select pg_temp.as_user('');
 select pg_temp.expect((select count(*) from shipments) = 0 and (select count(*) from organizations) = 0, 'anonymous sees nothing');
+-- ── delivery confirmation link (no sign-in)
+reset role;
+grant usage on schema public to anon;
+select set_config('t.tok', (select confirm_token from deliveries where confirm_status = 'sent' order by id limit 1), false);
+select set_config('t.done', 'tok-delivered-0000000000000', false);
+update deliveries set confirm_token = current_setting('t.done') where id = (select id from deliveries where status = 'Delivered' order by id limit 1);
+set role anon;
+select pg_temp.expect(pg_temp.raises($$select count(*) from deliveries$$), 'anonymous cannot read deliveries');
+select pg_temp.expect((delivery_by_token(current_setting('t.tok')) ->> 'confirmStatus') = 'sent', 'the link shows its own stop');
+select pg_temp.expect(delivery_by_token('wrong-token-wrong-token-1') is null and delivery_by_token('short') is null, 'a wrong link shows nothing');
+select pg_temp.expect(not (delivery_by_token(current_setting('t.tok')) ? 'phone'), 'the link does not expose the phone number');
+select pg_temp.expect(pg_temp.raises($$select confirm_delivery(current_setting('t.tok'), 'x', null, null, 'night', null)$$), 'only known time windows');
+select confirm_delivery(current_setting('t.tok'), '12 Olaya St, gate 3', 24.7, 46.68, 'afternoon', 'Call on arrival');
+select pg_temp.expect((delivery_by_token(current_setting('t.tok')) ->> 'confirmStatus') = 'confirmed'
+  and (delivery_by_token(current_setting('t.tok')) ->> 'timeWindow') = 'afternoon'
+  and (delivery_by_token(current_setting('t.tok')) ->> 'address') = '12 Olaya St, gate 3', 'the customer confirms address and time');
+select pg_temp.expect(pg_temp.raises($$select postpone_delivery(current_setting('t.tok'), (now() at time zone 'Asia/Riyadh')::date)$$)
+  and pg_temp.raises($$select postpone_delivery(current_setting('t.tok'), (now() at time zone 'Asia/Riyadh')::date + 30)$$), 'another day must be within two weeks');
+select postpone_delivery(current_setting('t.tok'), (now() at time zone 'Asia/Riyadh')::date + 2);
+select pg_temp.expect((delivery_by_token(current_setting('t.tok')) ->> 'confirmStatus') = 'postponed'
+  and (delivery_by_token(current_setting('t.tok')) ->> 'day')::date = (now() at time zone 'Asia/Riyadh')::date + 2, 'the customer moves the delivery to another day');
+select pg_temp.expect(pg_temp.raises($$select confirm_delivery(current_setting('t.done'), null, null, null, 'any', null)$$), 'a delivered stop cannot be changed from the link');
+reset role;
+
 \echo ALL RLS TESTS PASSED

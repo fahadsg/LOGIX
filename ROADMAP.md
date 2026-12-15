@@ -105,7 +105,15 @@
 - Settings: waiting time, visits per day, shift length and start; first-visit success per city and district
 - Database: `supabase/migrations/009_lastmile.sql`
 
+## Phase 13 — Customer confirmations by WhatsApp (1: links) ✅
+- **WhatsApp messages** for the day's stops (best sent the evening before): the dispatcher opens each chat in one click (wa.me) with a ready Arabic message and a personal link; the driver is not involved
+- **Public confirmation page** (`/c/<link>`, no sign-in): the customer confirms or corrects the address, shares their location, picks a time (morning, afternoon, evening, any) or moves the delivery to another day in the next two weeks
+- **Answers feed the routes**: stops are ordered by the chosen time, confirmed stops are kept first when a day is too full, moved stops leave the day; status per stop and counts per day; the route sheet shows the time, note and location
+- Links are long random codes, work for 60 days and only show what the customer needs (no phone numbers); they cannot change delivered stops
+- Database: `supabase/migrations/010_delivery_confirmations.sql`
+
 ## Not built yet (ideas for next phases)
+- WhatsApp confirmations 2: automatic sending and reminders through the WhatsApp Business API (Meta, Unifonic or Twilio) from a Supabase Edge Function
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)
 - Real GPS positions on the live map and real road times for routes (driver app, telematics or a routing service)
 - Online payment of invoices (e.g. Stripe, Moyasar, HyperPay)

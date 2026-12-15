@@ -414,7 +414,9 @@ const parcel = (i, d, extra) => ({
   address: `${1000 + Math.floor(lr() * 8999)} ${lpick(STREETS)}`,
   recipient: lpick(RECIPIENTS),
   phone: `+966 5${Math.floor(lr() * 9)} ${String(Math.floor(lr() * 9000000) + 1000000)}`,
-  driverId: null, seq: null, nextAttemptAt: null, deliveredAt: null, ...extra,
+  driverId: null, seq: null, nextAttemptAt: null, deliveredAt: null,
+  confirmToken: null, confirmStatus: null, confirmSentAt: null, confirmedAt: null, timeWindow: null, locationLat: null, locationLng: null, customerNote: null,
+  ...extra,
 })
 export const seedDeliveries = (() => {
   const out = []
@@ -444,9 +446,20 @@ export const seedDeliveries = (() => {
     const d = lpick(seedDistricts.filter((x) => x.city === s.destination))
     out.push(parcel(++n, d, { shipmentId: s.id, reference: null, customerId: s.customerId, day: null, status: 'Pending', attempts: [], createdAt: TODAY.toISOString() }))
   }
+  // Some customers already answered the WhatsApp confirmation (time window), some have not yet.
+  const WINDOW_CYCLE = ['morning', 'afternoon', 'any', 'morning', 'afternoon']
   for (const [city, count] of [['Riyadh', 30], ['Jeddah', 14], ['Dammam', 10]]) {
     const list = seedDistricts.filter((x) => x.city === city)
-    for (let k = 0; k < count; k++) out.push(parcel(++n, lpick(list), { day: null, status: 'Pending', attempts: [], createdAt: TODAY.toISOString() }))
+    for (let k = 0; k < count; k++) {
+      const i = ++n
+      const sent = k < count / 2
+      const confirmed = k < count / 3
+      out.push(parcel(i, lpick(list), {
+        day: null, status: 'Pending', attempts: [], createdAt: TODAY.toISOString(),
+        ...(sent ? { confirmToken: `demo${uuidFrom(`DLV-${i}`).replace(/-/g, '')}`, confirmStatus: confirmed ? 'confirmed' : 'sent', confirmSentAt: TODAY.toISOString() } : {}),
+        ...(confirmed ? { confirmedAt: TODAY.toISOString(), timeWindow: WINDOW_CYCLE[k % WINDOW_CYCLE.length] } : {}),
+      }))
+    }
   }
   return out
 })()

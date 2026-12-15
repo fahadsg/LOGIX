@@ -67,7 +67,7 @@ export function diffStates(prev, next) {
 
 const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
 const camel = (k) => k.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
-const NUMERIC = new Set(['weightKg', 'valueUsd', 'subtotal', 'vat', 'total', 'baseFee', 'perKg', 'rating', 'rate', 'lat', 'lng'])
+const NUMERIC = new Set(['weightKg', 'valueUsd', 'subtotal', 'vat', 'total', 'baseFee', 'perKg', 'rating', 'rate', 'lat', 'lng', 'locationLat', 'locationLng'])
 const mapKeys = (o, f) => Object.fromEntries(Object.entries(o).map(([k, v]) => [f(k), v]))
 export const toRow = (o) => mapKeys(o, snake)
 export const fromRow = (o) => {
@@ -100,6 +100,21 @@ export async function loadAll() {
     }),
   )
   return Object.fromEntries(entries)
+}
+
+// Reloads one table (e.g. deliveries, which customers update from their confirmation link).
+export async function loadTable(key) {
+  if (isDemo) {
+    try { const raw = localStorage.getItem(LOCAL_KEY); if (raw) return JSON.parse(raw)[key] ?? null } catch { /* ignore */ }
+    return null
+  }
+  const { table, order, limit } = TABLES[key]
+  let q = supabase.from(table).select('*')
+  if (order) q = q.order(order, { ascending: false })
+  if (limit) q = q.limit(limit)
+  const { data, error } = await q
+  if (error) throw new Error(`${table}: ${error.message}`)
+  return data.map(fromRow)
 }
 
 // Write only the records that changed between two states (compared by object identity).

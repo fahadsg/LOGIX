@@ -52,3 +52,50 @@ export const OPEN_RECEIPT = ['Expected', 'Receiving']
 export const todayStr = (now = new Date()) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 export const isReceiptOverdue = (r, today = todayStr()) => OPEN_RECEIPT.includes(r.status) && !!r.expectedAt && r.expectedAt < today
+
+// ── dispatch
+export const OPEN_ORDER = ['Open', 'Picking']
+export const pickId = (lineId, locId) => `${lineId}@${locId}`
+
+// Units of a product reserved at each location by pick lists of orders still being picked
+// (optionally ignoring one order). Map locationId → units.
+export function reservedByLocation(data, productId, exceptOrderId) {
+  const picking = new Set((data.orders || []).filter((o) => o.status === 'Picking' && o.id !== exceptOrderId).map((o) => o.id))
+  const lines = new Map((data.orderLines || []).filter((l) => l.productId === productId && picking.has(l.orderId)).map((l) => [l.id, l]))
+  const out = new Map()
+  for (const p of data.picks || []) if (lines.has(p.lineId)) out.set(p.locationId, (out.get(p.locationId) || 0) + p.quantity)
+  return out
+}
+
+// Stock of a product per location in a warehouse, minus what other pick lists reserved.
+export function availableByLocation(data, warehouseId, productId, exceptOrderId) {
+  const locs = new Map((data.locations || []).filter((l) => l.warehouseId === warehouseId).map((l) => [l.id, l]))
+  const reserved = reservedByLocation(data, productId, exceptOrderId)
+  return (data.stock || [])
+    .filter((s) => s.productId === productId && locs.has(s.locationId))
+    .map((s) => ({ locationId: s.locationId, code: locs.get(s.locationId).code, quantity: s.quantity - (reserved.get(s.locationId) || 0) }))
+    .filter((x) => x.quantity > 0)
+}
+
+export const availableQty = (data, warehouseId, productId, exceptOrderId) =>
+  availableByLocation(data, warehouseId, productId, exceptOrderId).reduce((n, x) => n + x.quantity, 0)
+
+// Chooses where to pick `qty` units: one location that covers it all if possible (the smallest such,
+// to keep fuller ones intact), otherwise the largest first, so the picker visits as few places as possible.
+// Returns { picks: [{ locationId, quantity }], short }.
+export function allocate(data, warehouseId, productId, qty, exceptOrderId) {
+  const avail = availableByLocation(data, warehouseId, productId, exceptOrderId)
+  const one = avail.filter((a) => a.quantity >= qty).sort((a, b) => a.quantity - b.quantity || a.code.localeCompare(b.code))[0]
+  if (one) return { picks: [{ locationId: one.locationId, quantity: qty }], short: 0 }
+  const picks = []
+  let left = qty
+  for (const a of avail.sort((x, y) => y.quantity - x.quantity || x.code.localeCompare(y.code))) {
+    if (left <= 0) break
+    const take = Math.min(left, a.quantity)
+    picks.push({ locationId: a.locationId, quantity: take })
+    left -= take
+  }
+  return { picks, short: left }
+}
+
+export const isOrderLate = (o, today = todayStr()) => OPEN_ORDER.includes(o.status) && !!o.requiredAt && o.requiredAt < today

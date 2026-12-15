@@ -19,6 +19,9 @@ export const TABLES = {
   stock: { table: 'stock', pk: 'id' },
   receipts: { table: 'receipts', pk: 'id' },
   receiptLines: { table: 'receipt_lines', pk: 'id' },
+  orders: { table: 'orders', pk: 'id' },
+  orderLines: { table: 'order_lines', pk: 'id' },
+  picks: { table: 'picks', pk: 'id' },
   invoices: { table: 'invoices', pk: 'id' },
   rateCard: { table: 'rate_cards', pk: 'mode' },
   // Written by a database trigger in Supabase mode, never by the client.
@@ -26,7 +29,7 @@ export const TABLES = {
 }
 
 // Tables whose changes appear in the activity log (and their human labels).
-export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', receipts: 'receipt', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
+export const AUDITED = { shipments: 'shipment', vehicles: 'vehicle', drivers: 'driver', warehouses: 'warehouse', products: 'product', locations: 'location', stock: 'stock', receipts: 'receipt', orders: 'order', customers: 'customer', invoices: 'invoice', rateCard: 'rate', members: 'member', organizations: 'company', invitations: 'invitation' }
 const SKIP_FIELDS = new Set(['events', 'orgId', 'updatedAt'])
 
 // Field-level differences between two states, one entry per changed record.

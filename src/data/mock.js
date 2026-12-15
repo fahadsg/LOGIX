@@ -1,4 +1,5 @@
 import { currentLocale } from '../i18n/locale.js'
+import { allocate, pickId } from './inventory.js'
 // Deterministic seed data. Used as-is in demo mode and exported to supabase/seed.sql.
 function rng(seed) {
   let s = seed
@@ -259,3 +260,38 @@ export const seedReceiptLines = receiptSpec.flatMap(([rid, , , , , , lines]) =>
   lines.map(([productId, expectedQty, receivedQty, damagedQty, locationId], i) => ({
     id: `${rid}/${i + 1}`, receiptId: rid, productId, expectedQty, receivedQty, damagedQty, locationId,
   })))
+
+// ───────── dispatch (warehouse phase 3)
+export const ORDER_STATUSES = ['Open', 'Picking', 'Shipped', 'Cancelled']
+const stockIn = (wid) => (pid) => seedStock.some((s) => s.productId === pid && s.locationId.startsWith(`${wid}/`))
+const firstWith = (wid, n) => {
+  // A customer with at least n products stocked in the warehouse, and those products.
+  for (const c of seedCustomers) {
+    const ps = seedProducts.filter((p) => p.customerId === c.id && stockIn(wid)(p.id))
+    if (ps.length >= n) return { customerId: c.id, products: ps.slice(0, n) }
+  }
+  return null
+}
+const ruh = firstWith('WH-RUH', 2)
+const doh = firstWith('WH-DOH', 1)
+const shipped = seedShipments.find((s) => s.origin === 'Riyadh' && s.status === 'Delivered' && seedProducts.some((p) => p.customerId === s.customerId))
+const orderSpec = [
+  // id, customer, warehouse, status, destination, ship to, required (days), reference, lines [product, qty]
+  ['ORD-001', ruh.customerId, 'WH-RUH', 'Picking', 'Jeddah', 'Main store, Al Rawdah St.', 0, 'SO-55120', ruh.products.map((p, i) => [p.id, p.unitsPerPallet * (2 + i)])],
+  ['ORD-002', doh.customerId, 'WH-DOH', 'Open', 'Doha', 'West Bay branch', 1, 'SO-55131', doh.products.map((p) => [p.id, p.unitsPerPallet * 3])],
+  ['ORD-003', shipped.customerId, 'WH-RUH', 'Shipped', shipped.destination, null, -4, 'SO-55087',
+    [[seedProducts.find((p) => p.customerId === shipped.customerId).id, 40]]],
+]
+export const seedOrders = orderSpec.map(([id, customerId, warehouseId, status, destination, shipTo, offset, reference]) => ({
+  id, customerId, warehouseId, status, destination, shipTo, reference, notes: null,
+  requiredAt: status === 'Shipped' ? shipped.createdAt.slice(0, 10) : dateOnly(offset),
+  shipmentId: status === 'Shipped' ? shipped.id : null,
+  createdAt: new Date((status === 'Shipped' ? new Date(shipped.createdAt).getTime() : TODAY.getTime() + offset * day) - 3 * day).toISOString(),
+  shippedAt: status === 'Shipped' ? shipped.createdAt : null,
+}))
+export const seedOrderLines = orderSpec.flatMap(([oid, , , , , , , , lines]) =>
+  lines.map(([productId, quantity], i) => ({ id: `${oid}/${i + 1}`, orderId: oid, productId, quantity })))
+// The order being picked already has its pick list.
+const seedInv = { products: seedProducts, locations: seedLocations, stock: seedStock, orders: [], orderLines: [], picks: [] }
+export const seedPicks = seedOrderLines.filter((l) => l.orderId === 'ORD-001').flatMap((l) =>
+  allocate(seedInv, 'WH-RUH', l.productId, l.quantity).picks.map((p) => ({ id: pickId(l.id, p.locationId), lineId: l.id, ...p, pickedQty: 0 })))

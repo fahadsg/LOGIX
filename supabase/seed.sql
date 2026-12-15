@@ -281,6 +281,24 @@ insert into receipt_lines (org_id, id, receipt_id, product_id, expected_qty, rec
   ('00000000-0000-4000-8000-000000000001', 'RCV-004/2', 'RCV-004', 'PRD-012', 288, 0, 0, null)
 on conflict do nothing;
 
+insert into orders (org_id, id, customer_id, warehouse_id, status, destination, ship_to, reference, notes, required_at, shipment_id, created_at, shipped_at) values
+  ('00000000-0000-4000-8000-000000000001', 'ORD-001', 'CUS-001', 'WH-RUH', 'Picking', 'Jeddah', 'Main store, Al Rawdah St.', 'SO-55120', null, '2026-12-14', null, '2026-12-11T09:00:00.000Z', null),
+  ('00000000-0000-4000-8000-000000000001', 'ORD-002', 'CUS-001', 'WH-DOH', 'Open', 'Doha', 'West Bay branch', 'SO-55131', null, '2026-12-15', null, '2026-12-12T09:00:00.000Z', null),
+  ('00000000-0000-4000-8000-000000000001', 'ORD-003', 'CUS-006', 'WH-RUH', 'Shipped', 'Muscat', null, 'SO-55087', null, '2026-11-27', 'SHP-10653', '2026-11-24T09:00:00.000Z', '2026-11-27T09:00:00.000Z')
+on conflict do nothing;
+
+insert into order_lines (org_id, id, order_id, product_id, quantity) values
+  ('00000000-0000-4000-8000-000000000001', 'ORD-001/1', 'ORD-001', 'PRD-001', 120),
+  ('00000000-0000-4000-8000-000000000001', 'ORD-001/2', 'ORD-001', 'PRD-002', 240),
+  ('00000000-0000-4000-8000-000000000001', 'ORD-002/1', 'ORD-002', 'PRD-001', 180),
+  ('00000000-0000-4000-8000-000000000001', 'ORD-003/1', 'ORD-003', 'PRD-010', 40)
+on conflict do nothing;
+
+insert into picks (org_id, id, line_id, location_id, quantity, picked_qty) values
+  ('00000000-0000-4000-8000-000000000001', 'ORD-001/1@WH-RUH/A-01', 'ORD-001/1', 'WH-RUH/A-01', 120, 0),
+  ('00000000-0000-4000-8000-000000000001', 'ORD-001/2@WH-RUH/C-10', 'ORD-001/2', 'WH-RUH/C-10', 240, 0)
+on conflict do nothing;
+
 insert into invoices (org_id, id, customer_id, shipment_ids, line_amounts, issued_at, due_at, status, paid_at, subtotal, vat, total) values
   ('00000000-0000-4000-8000-000000000001', 'INV-2026101', 'CUS-001', array['SHP-10408','SHP-10394']::text[], '{"SHP-10408":4488,"SHP-10394":2070}'::jsonb, '2026-12-06T09:00:00.000Z', '2027-01-05T09:00:00.000Z', 'Paid', '2026-12-12T09:00:00.000Z', 6558, 983.7, 7541.7),
   ('00000000-0000-4000-8000-000000000001', 'INV-2026102', 'CUS-002', array['SHP-10422']::text[], '{"SHP-10422":291.75}'::jsonb, '2026-12-02T09:00:00.000Z', '2026-12-17T09:00:00.000Z', 'Unpaid', null, 291.75, 43.76, 335.51),

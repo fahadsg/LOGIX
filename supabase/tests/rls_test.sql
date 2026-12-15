@@ -42,6 +42,8 @@ select pg_temp.expect(pg_temp.blocked($$update stock set quantity = 1$$), 'custo
 select pg_temp.expect(pg_temp.blocked($$insert into products (id, customer_id, sku, name) values ('PRD-C1', 'CUS-003', 'X', 'X')$$), 'customer cannot add products');
 select pg_temp.expect((select count(*) from receipts where customer_id <> 'CUS-003') = 0, 'customer sees only own receipts');
 select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-002')$$), 'customer cannot complete receipts');
+select pg_temp.expect((select count(*) from orders where customer_id <> 'CUS-003') = 0 and (select count(*) from picks) = 0, 'customer sees only own orders, no pick lists');
+select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-001', 'SHP-C9', '[]', null)$$), 'customer cannot ship orders');
 insert into shipments (id, customer_id, customer, origin, destination, mode, weight_kg) values ('SHP-T1', 'CUS-003', 'Gulf Pharma', 'Riyadh', 'Jeddah', 'Road', 10);
 select pg_temp.expect((select org_id from shipments where id = 'SHP-T1') = '00000000-0000-4000-8000-000000000001', 'booking gets org_id from default');
 select pg_temp.expect(pg_temp.blocked($$insert into shipments (id, customer_id, customer, origin, destination, status, mode, weight_kg) values ('SHP-T2','CUS-003','x','Riyadh','Jeddah','Delivered','Road',1)$$), 'customer cannot insert non-pending');
@@ -85,6 +87,31 @@ update receipt_lines set location_id = 'WH-RUH/D-09' where id = 'RCV-T1/1';
 select pg_temp.expect(pg_temp.blocked($$update receipt_lines set damaged_qty = 60 where id = 'RCV-T1/1'$$), 'damaged cannot exceed received');
 select complete_receipt('RCV-T1');
 select pg_temp.expect((select quantity from stock where id = 'PRD-011@WH-RUH/D-09') = 48, 'damaged units stay out of stock');
+
+-- dispatch
+select pg_temp.expect((select count(*) from orders) = 3 and (select count(*) from picks) > 0, 'dispatcher sees orders and pick lists');
+select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-001', 'SHP-D9', '[]', null)$$), 'nothing picked: cannot ship');
+select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-002', 'SHP-D9', '[]', null)$$), 'open order (no pick list) cannot ship');
+create temp table before_ship as select s.id, s.quantity from stock s;
+update picks set picked_qty = quantity where line_id like 'ORD-001/%';
+update picks set picked_qty = quantity - 5 where id = (select min(id) from picks where line_id like 'ORD-001/%');
+select pg_temp.expect(ship_order('ORD-001', 'SHP-D1', '[{"label":"Order created"}]', '2026-12-20') = 'SHP-D1', 'ship_order returns the shipment id');
+select pg_temp.expect((select status from orders where id = 'ORD-001') = 'Shipped' and (select shipment_id from orders where id = 'ORD-001') = 'SHP-D1', 'shipping closes the order');
+select pg_temp.expect((select count(*) from picks p join order_lines l on l.id = p.line_id
+  where l.order_id = 'ORD-001' and coalesce((select quantity from stock s where s.product_id = l.product_id and s.location_id = p.location_id), 0)
+    <> (select b.quantity from before_ship b where b.id = l.product_id || '@' || p.location_id) - p.picked_qty) = 0, 'shipping takes exactly the picked units out of stock');
+select pg_temp.expect((select origin from shipments where id = 'SHP-D1') = 'Riyadh' and (select status from shipments where id = 'SHP-D1') = 'Pending'
+  and (select pieces from shipments where id = 'SHP-D1') = (select sum(picked_qty) from picks where line_id like 'ORD-001/%')
+  and (select customer_id from shipments where id = 'SHP-D1') = (select customer_id from orders where id = 'ORD-001'), 'shipping creates the outbound shipment');
+select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-001', 'SHP-D2', '[]', null)$$), 'cannot ship an order twice');
+insert into orders (id, customer_id, warehouse_id, status, destination) values ('ORD-T1', 'CUS-001', 'WH-RUH', 'Picking', 'Jeddah');
+insert into order_lines (id, order_id, product_id, quantity) values ('ORD-T1/1', 'ORD-T1', 'PRD-D1', 50);
+insert into picks (id, line_id, location_id, quantity, picked_qty) values ('ORD-T1/1@WH-RUH/D-10', 'ORD-T1/1', 'WH-RUH/D-10', 50, 50);
+select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-T1', 'SHP-D3', '[]', null)$$), 'not enough stock: cannot ship');
+select pg_temp.expect((select quantity from stock where id = 'PRD-D1@WH-RUH/D-10') = 30 and (select status from orders where id = 'ORD-T1') = 'Picking'
+  and not exists (select 1 from shipments where id = 'SHP-D3'), 'failed shipping changes nothing');
+select pg_temp.expect(pg_temp.blocked($$update picks set picked_qty = 51 where id = 'ORD-T1/1@WH-RUH/D-10'$$), 'cannot pick more than listed');
+select pg_temp.expect(pg_temp.blocked($$delete from products where id = 'PRD-D1'$$), 'product on an order cannot be deleted');
 
 -- ── admin
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000a');
@@ -133,6 +160,8 @@ select pg_temp.expect((select count(*) from customers) = 0, 'new org sees no oth
 select pg_temp.expect((select count(*) from stock) = 0 and (select count(*) from products) = 0 and (select count(*) from locations) = 0, 'new org sees no other org inventory');
 select pg_temp.expect((select count(*) from receipts) = 0 and (select count(*) from receipt_lines) = 0, 'new org sees no other org receipts');
 select pg_temp.expect(pg_temp.raises($$select complete_receipt('RCV-003')$$), 'cannot complete another org receipt');
+select pg_temp.expect((select count(*) from orders) = 0 and (select count(*) from picks) = 0, 'new org sees no other org orders');
+select pg_temp.expect(pg_temp.raises($$select ship_order('ORD-T1', 'SHP-R1', '[]', null)$$), 'cannot ship another org order');
 select pg_temp.expect((select count(*) from organizations) = 1 and (select name from organizations) = 'Rival Freight', 'new org sees only itself');
 select pg_temp.expect((select count(*) from rate_cards) = 3, 'new org gets default rates');
 insert into customers (id, name) values ('CUS-001', 'Rival Customer');

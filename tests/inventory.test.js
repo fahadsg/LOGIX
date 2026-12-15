@@ -65,11 +65,11 @@ describe('pick allocation', () => {
   }
   it('takes everything from the smallest location that covers it', async () => {
     const { allocate } = await import('../src/data/inventory.js')
-    expect(allocate(base, 'W', 'P', 7)).toEqual({ picks: [{ locationId: 'W/A-03', quantity: 7 }], short: 0 })
+    expect(allocate(base, 'W', 'P', 7)).toEqual({ picks: [{ locationId: 'W/A-03', lot: null, quantity: 7 }], short: 0 })
   })
   it('splits over the largest locations and reports a shortage', async () => {
     const { allocate } = await import('../src/data/inventory.js')
-    expect(allocate(base, 'W', 'P', 30)).toEqual({ picks: [{ locationId: 'W/A-02', quantity: 20 }, { locationId: 'W/A-03', quantity: 8 }, { locationId: 'W/A-01', quantity: 2 }], short: 0 })
+    expect(allocate(base, 'W', 'P', 30)).toEqual({ picks: [{ locationId: 'W/A-02', lot: null, quantity: 20 }, { locationId: 'W/A-03', lot: null, quantity: 8 }, { locationId: 'W/A-01', lot: null, quantity: 2 }], short: 0 })
     expect(allocate(base, 'W', 'P', 40).short).toBe(7)
   })
   it("respects other orders' reservations but not the order's own", async () => {
@@ -79,6 +79,43 @@ describe('pick allocation', () => {
       picks: [{ id: 'x', lineId: 'O1/1', locationId: 'W/A-02', quantity: 18 }, { id: 'y', lineId: 'O2/1', locationId: 'W/A-03', quantity: 8 }] }
     expect(availableQty(d, 'W', 'P')).toBe(15) // 33 − 18 reserved by O1; shipped O2 reserves nothing
     expect(availableQty(d, 'W', 'P', 'O1')).toBe(33)
-    expect(allocate(d, 'W', 'P', 7).picks).toEqual([{ locationId: 'W/A-03', quantity: 7 }])
+    expect(allocate(d, 'W', 'P', 7).picks).toEqual([{ locationId: 'W/A-03', lot: null, quantity: 7 }])
+  })
+})
+
+describe('lots, expiry and reports', () => {
+  const loc = (code) => ({ id: `W/${code}`, warehouseId: 'W', code, capacityPallets: 10 })
+  const lots = {
+    products: [{ id: 'M', unitsPerPallet: 10, trackLots: true, reorderLevel: 100, sku: 'MED-1', barcode: '6291234567890' }, { id: 'N', unitsPerPallet: 1, sku: 'N-1' }],
+    locations: [loc('A-01'), loc('A-02')],
+    stock: [
+      { id: 'M@W/A-01#L3', productId: 'M', locationId: 'W/A-01', lot: 'L3', expiresOn: '2027-06-30', quantity: 50 },
+      { id: 'M@W/A-02#L1', productId: 'M', locationId: 'W/A-02', lot: 'L1', expiresOn: '2027-01-31', quantity: 20 },
+      { id: 'M@W/A-02#L0', productId: 'M', locationId: 'W/A-02', lot: 'L0', expiresOn: '2026-12-01', quantity: 9 },
+      { id: 'N@W/A-01', productId: 'N', locationId: 'W/A-01', quantity: 3 },
+    ],
+    orders: [], orderLines: [], picks: [],
+    movements: [{ productId: 'N', reason: 'shipment', at: '2026-12-10T10:00:00Z', delta: -1 }, { productId: 'M', reason: 'shipment', at: '2026-10-01T10:00:00Z', delta: -5 }],
+  }
+  it('picks first-expiry-first-out and never sends expired lots', async () => {
+    const { allocate, availableQty } = await import('../src/data/inventory.js')
+    expect(allocate(lots, 'W', 'M', 30)).toEqual({ picks: [{ locationId: 'W/A-02', lot: 'L1', quantity: 20 }, { locationId: 'W/A-01', lot: 'L3', quantity: 10 }], short: 0 })
+    expect(availableQty(lots, 'W', 'M')).toBe(70)
+  })
+  it('reserves per lot', async () => {
+    const { allocate } = await import('../src/data/inventory.js')
+    const d = { ...lots, orders: [{ id: 'O1', status: 'Picking' }], orderLines: [{ id: 'O1/1', orderId: 'O1', productId: 'M' }],
+      picks: [{ id: 'x', lineId: 'O1/1', locationId: 'W/A-02', lot: 'L1', quantity: 15 }] }
+    expect(allocate(d, 'W', 'M', 10).picks).toEqual([{ locationId: 'W/A-02', lot: 'L1', quantity: 5 }, { locationId: 'W/A-01', lot: 'L3', quantity: 5 }])
+  })
+  it('lists expiring lots, low stock and slow movers, and finds products by barcode or SKU', async () => {
+    const { expiringStock, lowStock, slowMovers, findProductByCode, stockId, pickId } = await import('../src/data/inventory.js')
+    expect(expiringStock(lots, 60, '2026-12-15').map((s) => s.lot)).toEqual(['L0', 'L1'])
+    expect(lowStock(lots).map((p) => p.id)).toEqual(['M']) // 79 ≤ 100
+    expect(slowMovers(lots, 30, new Date('2026-12-15T12:00:00Z')).map((r) => r.product.id)).toEqual(['M'])
+    expect(findProductByCode(lots.products, ' 6291234567890 ')?.id).toBe('M')
+    expect(findProductByCode(lots.products, 'n-1')?.id).toBe('N')
+    expect(findProductByCode(lots.products, 'nope')).toBeNull()
+    expect([stockId('P', 'W/A-01'), stockId('P', 'W/A-01', 'L9'), pickId('O/1', 'W/A-01', 'L9')]).toEqual(['P@W/A-01', 'P@W/A-01#L9', 'O/1@W/A-01#L9'])
   })
 })

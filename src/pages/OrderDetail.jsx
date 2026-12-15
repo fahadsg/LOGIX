@@ -4,7 +4,9 @@ import { ArrowLeft, Pencil, CheckCheck, Printer, ListChecks, Truck } from 'lucid
 import { useData } from '../data/store.jsx'
 import { useAuth } from '../data/auth.jsx'
 import { can } from '../data/roles.js'
-import { availableQty, isOrderLate, onHand, OPEN_ORDER } from '../data/inventory.js'
+import { availableQty, findProductByCode, isOrderLate, onHand, OPEN_ORDER, stockId } from '../data/inventory.js'
+import ScanButton from '../components/Scanner.jsx'
+import Lot from '../components/Lot.jsx'
 import { fmtDateTime, fmtDay } from '../data/mock.js'
 import OrderBadge from '../components/OrderBadge.jsx'
 import Confirm from '../components/Confirm.jsx'
@@ -41,6 +43,7 @@ export default function OrderDetail() {
   const picking = o.status === 'Picking'
   const product = (pid) => products.find((p) => p.id === pid)
   const code = (lid) => locations.find((l) => l.id === lid)?.code || lid
+  const code_ = code
   const name = (list, x) => list.find((y) => y.id === x)?.name || x
   const rows = saved.map((p) => ({ ...p, pickedQty: edits[p.id] ?? p.pickedQty, line: lineById.get(p.lineId) }))
     .sort((a, b) => code(a.locationId).localeCompare(code(b.locationId)) || a.lineId.localeCompare(b.lineId))
@@ -61,6 +64,15 @@ export default function OrderDetail() {
     if (forShipping && !Object.keys(x).length && !rows.some((p) => toInt(p.pickedQty) > 0)) x.all = t('Enter the picked quantities first')
     setErr(x)
     return !Object.keys(x).length
+  }
+  // Scanning a product's barcode picks one more unit from the first of its pick rows still open.
+  const scanPick = (code) => {
+    const p = findProductByCode(products, code)
+    const row = p && rows.find((r) => r.line.productId === p.id && toInt(r.pickedQty) < r.quantity)
+    if (!row) return { error: !p ? t('No product with code {code}', { code }) : rows.some((r) => r.line.productId === p.id) ? t('{sku} is fully picked', { sku: p.sku }) : t('{sku} is not on this order', { sku: p.sku }) }
+    const n = toInt(row.pickedQty) + 1
+    setEdit(row.id, n)
+    return t('{sku} at {code}: {n} of {total}', { sku: p.sku, code: code_(row.locationId), n, total: row.quantity })
   }
   const pickAll = () => setEdits(Object.fromEntries(rows.map((p) => [p.id, p.quantity])))
   const save = async () => {
@@ -161,6 +173,7 @@ export default function OrderDetail() {
             <h2 className="me-auto text-sm font-semibold text-ink">{t("Pick list")}</h2>
             {picking && (
               <div className="flex flex-wrap gap-2 print:hidden">
+                <ScanButton title={t("Scan picked goods")} onCode={scanPick} />
                 <button onClick={pickAll} className={btn}><CheckCheck size={14} /> {t("Picked as listed")}</button>
                 <button onClick={() => window.print()} className={btn}><Printer size={14} /> {t("Print")}</button>
                 <button onClick={() => setConfirm({ release: true })} className={btn}>{t("Release pick list")}</button>
@@ -171,8 +184,8 @@ export default function OrderDetail() {
             <table className="w-full min-w-[720px] text-start text-sm">
               <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
-                  {[t('Location'), t('Product'), t('To pick'), t('Picked')].map((h, i) => (
-                    <th key={i} className={`px-4 py-3 font-medium ${i >= 2 ? 'text-end' : ''}`}>{h}</th>
+                  {[t('Location'), t('Product'), t('Lot'), t('To pick'), t('Picked')].map((h, i) => (
+                    <th key={i} className={`px-4 py-3 font-medium ${i >= 3 ? 'text-end' : ''}`}>{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -183,6 +196,7 @@ export default function OrderDetail() {
                     <tr key={pk.id} className="align-top">
                       <td className="px-4 py-3 font-semibold text-ink"><bdi>{code(pk.locationId)}</bdi></td>
                       <td className="px-4 py-3"><bdi className="font-medium text-ink">{p?.sku}</bdi><div className="text-xs text-slate-500"><bdi>{p?.name}</bdi></div></td>
+                      <td className="px-4 py-3"><Lot lot={pk.lot} expiresOn={data.stock.find((st) => st.id === stockId(pk.line.productId, pk.locationId, pk.lot))?.expiresOn} /></td>
                       <td className="tabular px-4 py-3 text-end text-slate-600">{pk.quantity.toLocaleString()}</td>
                       <td className="px-4 py-3 text-end">
                         {picking

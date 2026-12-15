@@ -7,12 +7,14 @@ import { fmtDateTime } from '../data/mock.js'
 import Modal from '../components/Modal.jsx'
 import { ProductForm, StockForm, MoveForm } from './InventoryForms.jsx'
 import IconButton from '../components/IconButton.jsx'
+import Lot from '../components/Lot.jsx'
 import { useT } from '../i18n/index.jsx'
+import MovementTable from '../components/MovementTable.jsx'
 
 export default function ProductDetail() {
   const { t } = useT()
   const { id } = useParams()
-  const { products, stock, locations, warehouses, customers } = useData()
+  const { products, stock, locations, warehouses, customers, movements } = useData()
   const [modal, setModal] = useState(null)
   const close = () => setModal(null)
   const p = products.find((x) => x.id === id)
@@ -43,6 +45,7 @@ export default function ProductDetail() {
           <p className="text-sm text-slate-500">
             {customer ? <Link to={`/customers/${customer.id}`} className="text-brand-700 hover:underline"><bdi>{customer.name}</bdi></Link> : p.customerId}
             {' · '}{t(p.unit)} · {t('{n} per pallet', { n: p.unitsPerPallet })}{p.weightKg != null && ` · ${t('{n} kg', { n: p.weightKg })}`}
+            {p.barcode && <> · <bdi>{p.barcode}</bdi></>}{p.trackLots && ` · ${t('Lot-tracked')}`}{p.reorderLevel != null && ` · ${t('Reorder at {n}', { n: p.reorderLevel.toLocaleString() })}`}
           </p>
         </div>
         <div className="flex gap-2">
@@ -58,15 +61,16 @@ export default function ProductDetail() {
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-        <table className="w-full min-w-[640px] text-start text-sm">
+        <table aria-label={t("Stock")} className="w-full min-w-[640px] text-start text-sm">
           <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-            <tr>{[t("Warehouse"), t("Location"), t("Quantity"), t("Pallets"), t("Last updated"), ''].map((h, i) => <th key={i} className={`px-4 py-3 font-medium ${i === 2 || i === 3 ? 'text-end' : ''}`}>{h}</th>)}</tr>
+            <tr>{[t("Warehouse"), t("Location"), t("Lot"), t("Quantity"), t("Pallets"), t("Last updated"), ''].map((h, i) => <th key={i} className={`px-4 py-3 font-medium ${i === 3 || i === 4 ? 'text-end' : ''}`}>{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {rows.map((s) => (
               <tr key={s.id} className="hover:bg-slate-50">
                 <td className="px-4 py-3 text-slate-600"><bdi>{s.warehouse?.name}</bdi></td>
                 <td className="px-4 py-3 font-medium text-ink"><bdi>{s.loc?.code}</bdi></td>
+                <td className="px-4 py-3"><Lot lot={s.lot} expiresOn={s.expiresOn} /></td>
                 <td className="tabular px-4 py-3 text-end text-ink">{s.quantity.toLocaleString()}</td>
                 <td className="tabular px-4 py-3 text-end text-slate-600">{palletsOf(s.quantity, p)}</td>
                 <td className="px-4 py-3 text-slate-500">{s.updatedAt ? fmtDateTime(s.updatedAt) : '—'}</td>
@@ -76,15 +80,17 @@ export default function ProductDetail() {
                 </td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={6} className="px-4 py-12 text-center text-slate-500">{t("This product is not in stock anywhere.")}</td></tr>}
+            {!rows.length && <tr><td colSpan={7} className="px-4 py-12 text-center text-slate-500">{t("This product is not in stock anywhere.")}</td></tr>}
           </tbody>
         </table>
       </div>
 
+      <MovementTable title={t("Recent movements")} rows={movements.filter((m) => m.productId === p.id).slice(0, 25)} locations={locations} />
+
       {modal?.kind === 'edit' && <Modal title={t('Edit product {sku}', { sku: p.sku })} onClose={close}><ProductForm initial={p} onDone={close} /></Modal>}
       {modal?.kind === 'add' && <Modal title={t("Add stock")} onClose={close}><StockForm mode="add" productId={p.id} onDone={close} /></Modal>}
-      {modal?.kind === 'set' && <Modal title={t("Adjust stock")} onClose={close}><StockForm mode="set" productId={p.id} locationId={modal.row.locationId} onDone={close} /></Modal>}
-      {modal?.kind === 'move' && <Modal title={t("Move stock")} onClose={close}><MoveForm productId={p.id} fromLoc={modal.row.locationId} onDone={close} /></Modal>}
+      {modal?.kind === 'set' && <Modal title={t("Adjust stock")} onClose={close}><StockForm mode="set" productId={p.id} locationId={modal.row.locationId} lot={modal.row.lot} onDone={close} /></Modal>}
+      {modal?.kind === 'move' && <Modal title={t("Move stock")} onClose={close}><MoveForm productId={p.id} fromLoc={modal.row.locationId} lot={modal.row.lot} onDone={close} /></Modal>}
     </div>
   )
 }

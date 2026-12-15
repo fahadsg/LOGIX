@@ -1,6 +1,6 @@
 import { isOverdue } from './mock.js'
 import { can } from './roles.js'
-import { warehousePallets, isReceiptOverdue, OPEN_RECEIPT, todayStr, isOrderLate, OPEN_ORDER } from './inventory.js'
+import { warehousePallets, isReceiptOverdue, OPEN_RECEIPT, todayStr, isOrderLate, OPEN_ORDER, expiringStock, lowStock, daysUntil } from './inventory.js'
 
 // Derived from current data, so they're always in sync. "Read" state is kept per browser.
 export function buildNotifications(data, user) {
@@ -42,6 +42,25 @@ export function buildNotifications(data, user) {
         out.push({ key: `ord-today:${o.id}`, tone: 'info', text: ['Order {id} must ship today', { id: o.id }], to: `/orders/${o.id}` })
       else if (o.status === 'Open') out.push({ key: `ord-open:${o.id}`, tone: 'info', text: ['Order {id} is waiting for a pick list', { id: o.id }], to: `/orders/${o.id}` })
     }
+  }
+  // Stock alerts, one per product: expired lots, lots expiring within 30 days, stock at the reorder level.
+  // Staff see all; customers see their own goods.
+  if (can(user, 'inventory') || user.role === 'customer') {
+    const own = new Set((data.products || []).filter((p) => user.role !== 'customer' || p.customerId === user.customerId).map((p) => p.id))
+    const sku = (id) => data.products.find((p) => p.id === id)?.sku || id
+    const seen = new Set()
+    for (const s of expiringStock(data, 30, todayStr())) {
+      if (!own.has(s.productId)) continue
+      const expired = daysUntil(s.expiresOn, todayStr()) < 0
+      const key = `${expired ? 'expired' : 'expiring'}:${s.productId}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(expired
+        ? { key: `${key}:${s.expiresOn}`, tone: 'bad', text: ['{sku} has expired stock', { sku: sku(s.productId) }], to: user.role === 'customer' ? '/stock' : '/reports?tab=expiry' }
+        : { key: `${key}:${s.expiresOn}`, tone: 'warn', text: ['{sku} has a lot expiring soon', { sku: sku(s.productId) }], to: user.role === 'customer' ? '/stock' : '/reports?tab=expiry' })
+    }
+    for (const p of lowStock(data))
+      if (own.has(p.id)) out.push({ key: `low:${p.id}`, tone: 'warn', text: ['{sku} is at or below its reorder level', { sku: p.sku }], to: user.role === 'customer' ? '/stock' : '/reports?tab=low' })
   }
   if (user.role === 'customer') {
     // Your dispatch request went out in the last three days.

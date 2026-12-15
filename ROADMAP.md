@@ -78,8 +78,15 @@
 - **Invoices** now include storage (pallet-days since the last invoice, up to yesterday) and handling for completed receipts and shipped orders, each billed once; a "Ready to invoice" preview shows what will be billed
 - Database: `supabase/migrations/006_customer_portal_billing.sql`
 
-## Warehouse — next phases
-- **5. Operations**: lots and expiry dates (for FIFO / FEFO picking), cycle counts, barcode scanning with the phone camera, stock movement and slow-mover reports, low-stock and expiry alerts
+## Phase 10 — Warehouse 5: operations ✅
+- **Lots and expiry**: products can require a lot number; receipts record lot and expiry date; stock is kept per lot
+- **FEFO picking**: pick lists take the lot that expires first; expired lots are never picked
+- **Cycle counts**: count a warehouse or zone, scan locations and products, review differences, then complete to correct stock
+- **Barcode scanning** with the phone camera (or a USB/Bluetooth scanner) in inventory, receiving, picking and counts
+- **Stock movements**: every receipt, shipment, move, adjustment and count is recorded per product, location and lot
+- **Warehouse reports**: movements, slow movers, expiry and low stock, each exportable to CSV
+- **Alerts**: expired lots, lots expiring within 30 days, and stock below the reorder level
+- Database: `supabase/migrations/007_operations.sql`
 
 ## Not built yet (ideas for next phases)
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)

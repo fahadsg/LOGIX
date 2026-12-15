@@ -2,7 +2,8 @@
 
 export const palletsOf = (quantity, product) => Math.ceil(quantity / Math.max(1, product?.unitsPerPallet || 1))
 
-export const stockId = (productId, locationId) => `${productId}@${locationId}`
+// Stock row id: product@location, plus #lot for lot-tracked stock (the database's stock_key()).
+export const stockId = (productId, locationId, lot) => `${productId}@${locationId}${lot ? `#${lot}` : ''}`
 export const locationId = (warehouseId, code) => `${warehouseId}/${code}`
 
 // A warehouse with storage locations counts its pallets from stock; otherwise the number is entered by hand.
@@ -55,47 +56,59 @@ export const isReceiptOverdue = (r, today = todayStr()) => OPEN_RECEIPT.includes
 
 // ── dispatch
 export const OPEN_ORDER = ['Open', 'Picking']
-export const pickId = (lineId, locId) => `${lineId}@${locId}`
+export const pickId = (lineId, locId, lot) => `${lineId}@${locId}${lot ? `#${lot}` : ''}`
+const slot = (locId, lot) => `${locId}#${lot || ''}`
 
-// Units of a product reserved at each location by pick lists of orders still being picked
-// (optionally ignoring one order). Map locationId → units.
+// Units of a product reserved per stock row (location + lot) by pick lists of orders still being
+// picked (optionally ignoring one order). Map 'location#lot' → units.
 export function reservedByLocation(data, productId, exceptOrderId) {
   const picking = new Set((data.orders || []).filter((o) => o.status === 'Picking' && o.id !== exceptOrderId).map((o) => o.id))
   const lines = new Map((data.orderLines || []).filter((l) => l.productId === productId && picking.has(l.orderId)).map((l) => [l.id, l]))
   const out = new Map()
-  for (const p of data.picks || []) if (lines.has(p.lineId)) out.set(p.locationId, (out.get(p.locationId) || 0) + p.quantity)
+  for (const p of data.picks || []) if (lines.has(p.lineId)) out.set(slot(p.locationId, p.lot), (out.get(slot(p.locationId, p.lot)) || 0) + p.quantity)
   return out
 }
 
-// Stock of a product per location in a warehouse, minus what other pick lists reserved.
-export function availableByLocation(data, warehouseId, productId, exceptOrderId) {
+export const isExpired = (s, today = todayStr()) => !!s.expiresOn && s.expiresOn < today
+
+// Stock of a product per stock row in a warehouse, minus what other pick lists reserved.
+// Expired lots are left out: they can't be sent.
+export function availableByLocation(data, warehouseId, productId, exceptOrderId, today = todayStr()) {
   const locs = new Map((data.locations || []).filter((l) => l.warehouseId === warehouseId).map((l) => [l.id, l]))
   const reserved = reservedByLocation(data, productId, exceptOrderId)
   return (data.stock || [])
-    .filter((s) => s.productId === productId && locs.has(s.locationId))
-    .map((s) => ({ locationId: s.locationId, code: locs.get(s.locationId).code, quantity: s.quantity - (reserved.get(s.locationId) || 0) }))
+    .filter((s) => s.productId === productId && locs.has(s.locationId) && !isExpired(s, today))
+    .map((s) => ({ locationId: s.locationId, code: locs.get(s.locationId).code, lot: s.lot || null, expiresOn: s.expiresOn || null,
+      quantity: s.quantity - (reserved.get(slot(s.locationId, s.lot)) || 0) }))
     .filter((x) => x.quantity > 0)
 }
 
 export const availableQty = (data, warehouseId, productId, exceptOrderId) =>
   availableByLocation(data, warehouseId, productId, exceptOrderId).reduce((n, x) => n + x.quantity, 0)
 
-// Chooses where to pick `qty` units: one location that covers it all if possible (the smallest such,
-// to keep fuller ones intact), otherwise the largest first, so the picker visits as few places as possible.
-// Returns { picks: [{ locationId, quantity }], short }.
+// Chooses where to pick `qty` units. Goods with expiry dates go first-expiry-first-out (FEFO).
+// Otherwise: one location that covers it all if possible (the smallest such, to keep fuller ones
+// intact), else the largest first, so the picker visits as few places as possible.
+// Returns { picks: [{ locationId, lot, quantity }], short }.
 export function allocate(data, warehouseId, productId, qty, exceptOrderId) {
   const avail = availableByLocation(data, warehouseId, productId, exceptOrderId)
-  const one = avail.filter((a) => a.quantity >= qty).sort((a, b) => a.quantity - b.quantity || a.code.localeCompare(b.code))[0]
-  if (one) return { picks: [{ locationId: one.locationId, quantity: qty }], short: 0 }
-  const picks = []
-  let left = qty
-  for (const a of avail.sort((x, y) => y.quantity - x.quantity || x.code.localeCompare(y.code))) {
-    if (left <= 0) break
-    const take = Math.min(left, a.quantity)
-    picks.push({ locationId: a.locationId, quantity: take })
-    left -= take
+  const product = (data.products || []).find((p) => p.id === productId)
+  const take = (list) => {
+    const picks = []
+    let left = qty
+    for (const a of list) {
+      if (left <= 0) break
+      const n = Math.min(left, a.quantity)
+      picks.push({ locationId: a.locationId, lot: a.lot, quantity: n })
+      left -= n
+    }
+    return { picks, short: left }
   }
-  return { picks, short: left }
+  if (product?.trackLots || avail.some((a) => a.expiresOn))
+    return take([...avail].sort((x, y) => (x.expiresOn || '9999').localeCompare(y.expiresOn || '9999') || x.code.localeCompare(y.code)))
+  const one = avail.filter((a) => a.quantity >= qty).sort((a, b) => a.quantity - b.quantity || a.code.localeCompare(b.code))[0]
+  if (one) return { picks: [{ locationId: one.locationId, lot: one.lot, quantity: qty }], short: 0 }
+  return take([...avail].sort((x, y) => y.quantity - x.quantity || x.code.localeCompare(y.code)))
 }
 
 export const isOrderLate = (o, today = todayStr()) => OPEN_ORDER.includes(o.status) && !!o.requiredAt && o.requiredAt < today
@@ -108,4 +121,28 @@ export const onHand = (data, warehouseId, productId) =>
 export function customerPallets(data, customerId) {
   const own = new Map((data.products || []).filter((p) => p.customerId === customerId).map((p) => [p.id, p]))
   return (data.stock || []).reduce((n, s) => (own.has(s.productId) ? n + palletsOf(s.quantity, own.get(s.productId)) : n), 0)
+}
+
+// ── operations: alerts and reports
+export const daysUntil = (day, today = todayStr()) => Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86400000)
+// Lots that expired or expire within `days`.
+export const expiringStock = (data, days = 30, today = todayStr()) =>
+  (data.stock || []).filter((s) => s.expiresOn && daysUntil(s.expiresOn, today) <= days)
+    .sort((a, b) => a.expiresOn.localeCompare(b.expiresOn))
+export const productTotal = (data, productId) => (data.stock || []).filter((s) => s.productId === productId).reduce((n, s) => n + s.quantity, 0)
+// Products at or below their reorder level.
+export const lowStock = (data) => (data.products || []).filter((p) => p.reorderLevel != null && productTotal(data, p.id) <= p.reorderLevel)
+// Products in stock that haven't shipped in `days` days. lastOut: date of the last shipment movement, or null.
+export function slowMovers(data, days = 30, now = new Date()) {
+  const lastOut = new Map()
+  for (const m of data.movements || []) if (m.reason === 'shipment' && m.at > (lastOut.get(m.productId) || '')) lastOut.set(m.productId, m.at)
+  const since = new Date(now.getTime() - days * 86400000).toISOString()
+  return (data.products || []).map((p) => ({ product: p, quantity: productTotal(data, p.id), lastOut: lastOut.get(p.id) || null }))
+    .filter((r) => r.quantity > 0 && !(r.lastOut && r.lastOut >= since))
+    .sort((a, b) => (a.lastOut || '').localeCompare(b.lastOut || '') || b.quantity - a.quantity)
+}
+// Product by barcode or SKU (what a scanner or keyboard wedge sends).
+export const findProductByCode = (products, code) => {
+  const c = String(code || '').trim().toUpperCase()
+  return c ? products.find((p) => (p.barcode && p.barcode.toUpperCase() === c) || p.sku.toUpperCase() === c) || null : null
 }

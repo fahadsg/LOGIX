@@ -18,15 +18,23 @@ const syncVehicles = (shipments, vehicles) =>
     return status === v.status ? v : { ...v, status }
   })
 
-// New stock list with the quantity at (product, location) changed by fn(current). Zero removes the row.
-function withQuantity(stock, productId, locId, fn) {
-  const id = stockId(productId, locId)
+// New stock list with the quantity at (product, location, lot) changed by fn(current). Zero removes the row.
+// A new lot row takes expiresOn; an existing one keeps its expiry unless it had none.
+function withQuantity(stock, productId, locId, fn, lot = null, expiresOn = null) {
+  const id = stockId(productId, locId, lot)
   const prev = stock.find((s) => s.id === id)
   const quantity = Math.max(0, Math.round(fn(prev?.quantity || 0)))
   if (!quantity) return stock.filter((s) => s.id !== id)
-  const rec = { ...prev, id, productId, locationId: locId, quantity, updatedAt: new Date().toISOString() }
+  const rec = { ...prev, id, productId, locationId: locId, lot: lot || null, expiresOn: prev?.expiresOn || expiresOn || null, quantity, updatedAt: new Date().toISOString() }
   return prev ? stock.map((s) => (s.id === id ? rec : s)) : [...stock, rec]
 }
+
+// Movement ledger rows (newest first). In Supabase the database functions write their own.
+let movementSeq = 0
+const movement = (productId, locationId, lot, delta, reason, ref = null, actorId = null) => ({
+  id: `MOV-${Date.now().toString(36)}-${(movementSeq++).toString(36)}`, at: new Date().toISOString(),
+  productId, locationId, lot: lot || null, delta, reason, ref, actorId,
+})
 
 // Counted quantities for an open receipt; the receipt moves to 'Receiving'.
 function applyCount(d, receiptId, edits) {
@@ -36,9 +44,12 @@ function applyCount(d, receiptId, edits) {
   let changed = false
   const receiptLines = d.receiptLines.map((l) => {
     const e = byId.get(l.id)
-    if (!e || (e.receivedQty === l.receivedQty && e.damagedQty === l.damagedQty && (e.locationId || null) === l.locationId)) return l
+    const lot = e?.lot?.trim() || null
+    const expiresOn = e?.expiresOn || null
+    if (!e || (e.receivedQty === l.receivedQty && e.damagedQty === l.damagedQty && (e.locationId || null) === l.locationId
+      && lot === (l.lot || null) && expiresOn === (l.expiresOn || null))) return l
     changed = true
-    return { ...l, receivedQty: e.receivedQty, damagedQty: e.damagedQty, locationId: e.locationId || null }
+    return { ...l, receivedQty: e.receivedQty, damagedQty: e.damagedQty, locationId: e.locationId || null, lot, expiresOn }
   })
   if (!changed) return d
   return { ...d, receiptLines, receipts: r.status === 'Receiving' ? d.receipts : d.receipts.map((x) => (x.id === receiptId ? { ...x, status: 'Receiving' } : x)) }
@@ -60,6 +71,33 @@ function applyPicked(d, orderId, edits) {
     return { ...p, pickedQty }
   })
   return changed ? { ...d, picks } : d
+}
+
+// Counted quantities for an open count, plus lines for goods found that weren't expected.
+function applyCounted(d, countId, edits, added) {
+  const c = (d.counts || []).find((x) => x.id === countId)
+  if (!c || c.status !== 'Open') return d
+  const byId = new Map(edits.map((e) => [e.id, e]))
+  let changed = false
+  const countLines = d.countLines.map((l) => {
+    const e = byId.get(l.id)
+    const v = e ? (e.countedQty === '' || e.countedQty == null ? null : Math.max(0, Math.round(Number(e.countedQty)))) : l.countedQty
+    if (!e || v === l.countedQty) return l
+    changed = true
+    return { ...l, countedQty: v }
+  })
+  const mine = countLines.filter((l) => l.countId === countId)
+  let n = Math.max(0, ...mine.map((l) => Number(l.id.split('/')[1]) || 0))
+  const have = new Set(mine.map((l) => stockId(l.productId, l.locationId, l.lot)))
+  for (const a of added) {
+    const lot = a.lot?.trim() || null
+    const key = stockId(a.productId, a.locationId, lot)
+    if (have.has(key)) continue
+    have.add(key)
+    changed = true
+    countLines.push({ id: `${countId}/${++n}`, countId, locationId: a.locationId, productId: a.productId, lot, expectedQty: 0, countedQty: Math.max(0, Math.round(Number(a.countedQty) || 0)) })
+  }
+  return changed ? { ...d, countLines } : d
 }
 
 const pad3 = (id) => id.replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
@@ -182,6 +220,9 @@ export function DataProvider({ children }) {
       orders: mine(data.orders || []),
       orderLines: user?.role === 'customer' ? (data.orderLines || []).filter((l) => ownOrders.has(l.orderId)) : data.orderLines || [],
       picks: user?.role === 'customer' ? [] : data.picks || [],
+      movements: isCustomer ? (data.movements || []).filter((m) => ownProducts.has(m.productId)) : data.movements || [],
+      counts: isCustomer ? [] : data.counts || [],
+      countLines: isCustomer ? [] : data.countLines || [],
       warehouses: isCustomer ? data.warehouses.filter((w) => ownWarehouses.has(w.id)) : data.warehouses,
       serviceRates: isCustomer ? [] : data.serviceRates || [],
       storageDays: mine(data.storageDays || []),
@@ -316,14 +357,25 @@ export function DataProvider({ children }) {
       updateLocation: (id, capacityPallets) => commit((d) => ({
         ...d, locations: d.locations.map((l) => (l.id === id ? { ...l, capacityPallets } : l)),
       })),
-      deleteLocation: (id) => commit((d) => (d.stock.some((s) => s.locationId === id) || d.picks.some((p) => p.locationId === id) ? d : { ...d, locations: d.locations.filter((l) => l.id !== id) })),
+      deleteLocation: (id) => commit((d) => (d.stock.some((s) => s.locationId === id) || d.picks.some((p) => p.locationId === id) || (d.countLines || []).some((l) => l.locationId === id) ? d : { ...d, locations: d.locations.filter((l) => l.id !== id) })),
       // Sets the quantity of a product at a location (0 removes the row).
-      setStock: (productId, locId, quantity) => commit((d) => ({ ...d, stock: withQuantity(d.stock, productId, locId, () => quantity) })),
-      moveStock: (productId, fromLoc, toLoc, quantity) => commit((d) => {
-        const have = d.stock.find((s) => s.id === stockId(productId, fromLoc))?.quantity || 0
-        if (fromLoc === toLoc || !(quantity > 0) || quantity > have) return d
-        const out = withQuantity(d.stock, productId, fromLoc, (q) => q - quantity)
-        return { ...d, stock: withQuantity(out, productId, toLoc, (q) => q + quantity) }
+      // Sets the quantity of a product (lot) at a location; the difference is an 'adjust' movement.
+      setStock: (productId, locId, quantity, lot = null, expiresOn = null) => commit((d) => {
+        const have = d.stock.find((s) => s.id === stockId(productId, locId, lot))?.quantity || 0
+        if (have === quantity) return d
+        return {
+          ...d, stock: withQuantity(d.stock, productId, locId, () => quantity, lot, expiresOn),
+          movements: [movement(productId, locId, lot, quantity - have, 'adjust', null, user?.id), ...(d.movements || [])],
+        }
+      }),
+      moveStock: (productId, fromLoc, toLoc, quantity, lot = null) => commit((d) => {
+        const from = d.stock.find((s) => s.id === stockId(productId, fromLoc, lot))
+        if (fromLoc === toLoc || !(quantity > 0) || quantity > (from?.quantity || 0)) return d
+        const out = withQuantity(d.stock, productId, fromLoc, (q) => q - quantity, lot)
+        return {
+          ...d, stock: withQuantity(out, productId, toLoc, (q) => q + quantity, lot, from.expiresOn),
+          movements: [movement(productId, toLoc, lot, quantity, 'move', null, user?.id), movement(productId, fromLoc, lot, -quantity, 'move', null, user?.id), ...(d.movements || [])],
+        }
       }),
 
       // ── receiving
@@ -365,20 +417,74 @@ export function DataProvider({ children }) {
           const lines = d.receiptLines.filter((l) => l.receiptId === receiptId)
           const inWarehouse = new Set(d.locations.filter((l) => l.warehouseId === r.warehouseId).map((l) => l.id))
           if (lines.some((l) => goodQty(l) > 0 && !inWarehouse.has(l.locationId))) return d
+          const tracked = new Set(d.products.filter((p) => p.trackLots).map((p) => p.id))
+          if (lines.some((l) => goodQty(l) > 0 && tracked.has(l.productId) && !l.lot)) return d
           let stock = d.stock
-          for (const l of lines) if (goodQty(l) > 0) stock = withQuantity(stock, l.productId, l.locationId, (q) => q + goodQty(l))
+          const moves = []
+          for (const l of lines) {
+            if (goodQty(l) <= 0) continue
+            stock = withQuantity(stock, l.productId, l.locationId, (q) => q + goodQty(l), l.lot, l.expiresOn)
+            moves.push(movement(l.productId, l.locationId, l.lot, goodQty(l), 'receipt', receiptId, user?.id))
+          }
           let shipments = d.shipments
           const s = r.shipmentId && d.shipments.find((x) => x.id === r.shipmentId)
           if (s && s.status !== 'Delivered')
             shipments = d.shipments.map((x) => (x.id === s.id ? { ...x, status: 'Delivered', events: timeline('Delivered', new Date(x.createdAt), x.origin, x.destination) } : x))
           return {
-            ...d, stock, shipments, vehicles: syncVehicles(shipments, d.vehicles),
+            ...d, stock, shipments, vehicles: syncVehicles(shipments, d.vehicles), movements: [...moves, ...(d.movements || [])],
             receipts: d.receipts.map((x) => (x.id === receiptId ? { ...x, status: 'Completed', completedAt: new Date().toISOString() } : x)),
           }
         }, save)
       },
       cancelReceipt: (id) => commit((d) => ({
         ...d, receipts: d.receipts.map((r) => (r.id === id && OPEN_RECEIPT.includes(r.status) ? { ...r, status: 'Cancelled' } : r)),
+      })),
+
+      // ── cycle counts
+      // Starts a count of a warehouse (or of the locations whose code starts with zone): one line per stock row.
+      async createCount(warehouseId, zone) {
+        const id = pad3(nextNumber(data.counts || [], 'CNT'))
+        const z = (zone || '').trim().toUpperCase()
+        const ok = await commit((d) => {
+          const locs = new Set(d.locations.filter((l) => l.warehouseId === warehouseId && (!z || l.code.toUpperCase().startsWith(z))).map((l) => l.id))
+          if (!locs.size) return d
+          const lines = d.stock.filter((st) => locs.has(st.locationId)).sort((a, b) => a.locationId.localeCompare(b.locationId) || a.productId.localeCompare(b.productId))
+            .map((st, i) => ({ id: `${id}/${i + 1}`, countId: id, locationId: st.locationId, productId: st.productId, lot: st.lot || null, expectedQty: st.quantity, countedQty: null }))
+          return {
+            ...d,
+            counts: [{ id, warehouseId, zone: z || null, status: 'Open', notes: null, createdAt: new Date().toISOString(), completedAt: null }, ...(d.counts || [])],
+            countLines: [...(d.countLines || []), ...lines],
+          }
+        })
+        return ok ? id : null
+      },
+      // edits: [{ id, countedQty (number or null) }]; added: goods found that weren't expected [{ locationId, productId, lot, countedQty }].
+      saveCountLines: (countId, edits, added = []) => commit((d) => applyCounted(d, countId, edits, added)),
+      // Saves the counts, then sets stock to the counted quantities (one database transaction).
+      async completeCount(countId, edits, added = []) {
+        if ((await commit((d) => applyCounted(d, countId, edits, added))) === false) return false
+        const save = isDemo ? persist : () => rpc('complete_count', { p_count: countId })
+        return commit((d) => {
+          const c = d.counts.find((x) => x.id === countId)
+          if (!c || c.status !== 'Open') return d
+          const lines = d.countLines.filter((l) => l.countId === countId)
+          if (lines.some((l) => l.countedQty == null)) return d
+          let stock = d.stock
+          const moves = []
+          for (const l of lines) {
+            const have = stock.find((st) => st.id === stockId(l.productId, l.locationId, l.lot))?.quantity || 0
+            if (have === l.countedQty) continue
+            stock = withQuantity(stock, l.productId, l.locationId, () => l.countedQty, l.lot)
+            moves.push(movement(l.productId, l.locationId, l.lot, l.countedQty - have, 'count', countId, user?.id))
+          }
+          return {
+            ...d, stock, movements: [...moves, ...(d.movements || [])],
+            counts: d.counts.map((x) => (x.id === countId ? { ...x, status: 'Completed', completedAt: new Date().toISOString() } : x)),
+          }
+        }, save)
+      },
+      cancelCount: (countId) => commit((d) => ({
+        ...d, counts: d.counts.map((c) => (c.id === countId && c.status === 'Open' ? { ...c, status: 'Cancelled' } : c)),
       })),
 
       // ── dispatch
@@ -413,7 +519,7 @@ export function DataProvider({ children }) {
         if (!o || o.status !== 'Open') return d
         const lines = d.orderLines.filter((l) => l.orderId === orderId)
         const picks = lines.flatMap((l) => allocate(d, o.warehouseId, l.productId, l.quantity, orderId).picks
-          .map((p) => ({ id: pickId(l.id, p.locationId), lineId: l.id, locationId: p.locationId, quantity: p.quantity, pickedQty: 0 })))
+          .map((p) => ({ id: pickId(l.id, p.locationId, p.lot), lineId: l.id, locationId: p.locationId, lot: p.lot, quantity: p.quantity, pickedQty: 0 })))
         if (!picks.length) return d
         const mine = new Set(lines.map((l) => l.id))
         return {
@@ -444,10 +550,12 @@ export function DataProvider({ children }) {
           const picked = d.picks.filter((p) => lines.has(p.lineId) && p.pickedQty > 0)
           if (!picked.length) return d
           let stock = d.stock
+          const moves = []
           for (const p of picked) {
             const productId = lines.get(p.lineId).productId
-            if ((stock.find((s) => s.id === stockId(productId, p.locationId))?.quantity || 0) < p.pickedQty) return d
-            stock = withQuantity(stock, productId, p.locationId, (q) => q - p.pickedQty)
+            if ((stock.find((s) => s.id === stockId(productId, p.locationId, p.lot))?.quantity || 0) < p.pickedQty) return d
+            stock = withQuantity(stock, productId, p.locationId, (q) => q - p.pickedQty, p.lot)
+            moves.push(movement(productId, p.locationId, p.lot, -p.pickedQty, 'shipment', orderId, user?.id))
           }
           const products = new Map(d.products.map((x) => [x.id, x]))
           const weight = picked.reduce((w, p) => w + p.pickedQty * (products.get(lines.get(p.lineId).productId)?.weightKg || 0), 0)
@@ -464,7 +572,7 @@ export function DataProvider({ children }) {
             valueUsd: 0, createdAt: now.toISOString(), eta, vehicleId: null, events,
           }
           return {
-            ...d, stock, shipments: [shipment, ...d.shipments],
+            ...d, stock, shipments: [shipment, ...d.shipments], movements: [...moves, ...(d.movements || [])],
             orders: d.orders.map((x) => (x.id === orderId ? { ...x, status: 'Shipped', shipmentId, shippedAt: now.toISOString() } : x)),
           }
         }, save)

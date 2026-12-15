@@ -27,3 +27,11 @@ export function ConfirmBadge({ delivery }) {
     </span>
   )
 }
+
+// What WhatsApp says about the last message to this stop: sent, delivered, read or failed.
+export function WhatsAppBadge({ message }) {
+  const { t } = useT()
+  if (!message || message.kind === 'reply') return null
+  const cls = { sent: 'text-slate-500', delivered: 'text-slate-600', read: 'text-sky-700', failed: 'text-rose-700' }[message.status] || 'text-slate-500'
+  return <span className={`ms-1 text-xs ${cls}`}>{t(`wa:${message.status}`)}</span>
+}

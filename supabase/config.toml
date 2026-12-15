@@ -1,0 +1,10 @@
+# Supabase CLI settings used when deploying the Edge Functions (supabase functions deploy).
+project_id = "logix"
+
+# Both functions check who is calling themselves: a signed-in user's token or the cron secret
+# (whatsapp-send), or Meta's signature (whatsapp-webhook). Meta and the cron job send no Supabase JWT.
+[functions.whatsapp-send]
+verify_jwt = false
+
+[functions.whatsapp-webhook]
+verify_jwt = false

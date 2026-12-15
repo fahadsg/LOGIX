@@ -112,8 +112,13 @@
 - Links are long random codes, work for 60 days and only show what the customer needs (no phone numbers); they cannot change delivered stops
 - Database: `supabase/migrations/010_delivery_confirmations.sql`
 
+## Phase 14 — Customer confirmations by WhatsApp (2: automatic) ✅
+- **Automatic evening batch**: every company can turn on sending at a set time (default 18:00 Riyadh) for the next day's stops, through the WhatsApp Business Cloud API (Meta) and an approved Arabic template; one reminder when there is no answer (default after 3 hours); nothing between 21:00 and 09:00
+- **Send now** for a city's day from the portal; status per stop (sent, delivered, read, not delivered) and the customers' written replies from Meta's webhook
+- Server side in Supabase Edge Functions (`supabase/functions/whatsapp-send`, `whatsapp-webhook`) run every 15 minutes by pg_cron; keys live only in the functions' secrets; webhook requests must carry Meta's signature
+- Deployed by GitHub Actions; set-up guide: `docs/WHATSAPP_SETUP.md`; database: `supabase/migrations/011_whatsapp.sql`
+
 ## Not built yet (ideas for next phases)
-- WhatsApp confirmations 2: automatic sending and reminders through the WhatsApp Business API (Meta, Unifonic or Twilio) from a Supabase Edge Function
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)
 - Real GPS positions on the live map and real road times for routes (driver app, telematics or a routing service)
 - Online payment of invoices (e.g. Stripe, Moyasar, HyperPay)

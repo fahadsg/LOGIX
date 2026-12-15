@@ -24,12 +24,21 @@ create table organizations (
   delivery_shift_minutes int not null default 480,
   delivery_max_attempts int not null default 2,
   delivery_start_time text not null default '08:00',
+  -- automatic WhatsApp confirmations (Edge Function whatsapp-send): on/off, evening send time, reminder, template
+  whatsapp_auto boolean not null default false,
+  whatsapp_send_time text not null default '18:00',
+  whatsapp_reminder_hours int not null default 3,
+  whatsapp_template text not null default 'delivery_confirm',
+  whatsapp_language text not null default 'ar',
   email text,
   phone text,
   created_at timestamptz not null default now(),
   constraint organizations_delivery_check check (
     delivery_retry_minutes between 15 and 720 and delivery_shift_minutes between 60 and 960
-    and delivery_max_attempts between 1 and 3 and delivery_start_time ~ '^[0-2][0-9]:[0-5][0-9]$')
+    and delivery_max_attempts between 1 and 3 and delivery_start_time ~ '^[0-2][0-9]:[0-5][0-9]$'),
+  constraint organizations_whatsapp_check check (
+    whatsapp_send_time ~ '^[0-2][0-9]:[0-5][0-9]$' and whatsapp_reminder_hours between 0 and 24
+    and whatsapp_template ~ '^[a-z0-9_]{1,100}$' and whatsapp_language ~ '^[a-z]{2}(_[A-Z]{2})?$')
 );
 
 create table profiles (
@@ -410,6 +419,23 @@ create index deliveries_day_idx on deliveries(org_id, city, day);
 create index deliveries_shipment_idx on deliveries(org_id, shipment_id);
 create index deliveries_customer_idx on deliveries(org_id, customer_id);
 create unique index deliveries_token_idx on deliveries(confirm_token) where confirm_token is not null;
+
+-- WhatsApp messages sent to customers, and their replies. Written only by the Edge Functions (service role).
+create table whatsapp_messages (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizations(id) on delete cascade,
+  delivery_id text not null,
+  kind text not null check (kind in ('confirm', 'reminder', 'reply')),
+  to_phone text,
+  wa_id text unique,
+  status text not null check (status in ('sent', 'delivered', 'read', 'failed', 'received')),
+  error text,
+  body text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index whatsapp_messages_delivery_idx on whatsapp_messages(org_id, delivery_id);
+create index whatsapp_messages_phone_idx on whatsapp_messages(to_phone, created_at desc);
 
 
 create table invoices (
@@ -822,6 +848,7 @@ grant select on storage_days to authenticated;
 grant select, insert on movements to authenticated;
 grant select, insert, update, delete on counts, count_lines to authenticated;
 grant select, insert, update, delete on districts, deliveries to authenticated;
+grant select on whatsapp_messages to authenticated;
 grant execute on function public.my_org(), public.my_role(), public.my_customer(),
   public.is_staff(), public.is_admin() to authenticated;
 
@@ -852,6 +879,7 @@ alter table counts        enable row level security;
 alter table count_lines   enable row level security;
 alter table districts     enable row level security;
 alter table deliveries    enable row level security;
+alter table whatsapp_messages enable row level security;
 
 create policy "org read" on organizations for select using (id = my_org());
 create policy "org admin update" on organizations for update using (id = my_org() and is_admin()) with check (id = my_org());
@@ -944,6 +972,7 @@ create policy "districts read" on districts for select using (org_id = my_org())
 create policy "districts staff" on districts for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 create policy "deliveries read" on deliveries for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
 create policy "deliveries staff" on deliveries for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
+create policy "whatsapp messages read" on whatsapp_messages for select using (org_id = my_org() and is_staff());
 create policy "count lines staff" on count_lines for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 
 -- Nightly storage snapshot at 23:50 Riyadh time, if pg_cron can be enabled (Supabase: yes). Otherwise the

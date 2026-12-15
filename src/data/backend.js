@@ -26,6 +26,8 @@ export const TABLES = {
   countLines: { table: 'count_lines', pk: 'id' },
   districts: { table: 'districts', pk: 'id' },
   deliveries: { table: 'deliveries', pk: 'id', order: 'created_at', limit: 5000 },
+  // Written by the WhatsApp Edge Functions (service role), never by the client.
+  whatsappMessages: { table: 'whatsapp_messages', pk: 'id', readOnly: true, order: 'created_at', limit: 3000 },
   invoices: { table: 'invoices', pk: 'id' },
   rateCard: { table: 'rate_cards', pk: 'mode' },
   serviceRates: { table: 'service_rates', pk: 'code' },
@@ -158,6 +160,24 @@ export const needsUpgrade = (msg) =>
 export async function rpc(name, args) {
   const { error } = await supabase.rpc(name, args)
   if (error) throw new Error(error.message)
+}
+
+// Calls a Supabase Edge Function (Supabase mode only). Returns its JSON; throws with its error message.
+export async function invokeFunction(name, body) {
+  const { data, error } = await supabase.functions.invoke(name, { body })
+  if (error) {
+    let msg = error.message
+    try { msg = (await error.context.json()).error || msg } catch { /* not JSON */ }
+    if (/failed to send a request|not found|404/i.test(msg)) msg = 'The WhatsApp function is not deployed yet'
+    throw new Error(msg)
+  }
+  return data
+}
+
+// Automatic WhatsApp sending (Edge Function whatsapp-send): is it set up on the server?
+export async function whatsappStatus() {
+  if (isDemo) return { configured: true, demo: true }
+  try { return await invokeFunction('whatsapp-send', { action: 'status' }) } catch (e) { return { configured: false, error: e.message } }
 }
 
 export function resetDemo() {

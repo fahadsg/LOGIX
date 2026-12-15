@@ -304,4 +304,21 @@ select pg_temp.expect((delivery_by_token(current_setting('t.tok')) ->> 'confirmS
 select pg_temp.expect(pg_temp.raises($$select confirm_delivery(current_setting('t.done'), null, null, null, 'any', null)$$), 'a delivered stop cannot be changed from the link');
 reset role;
 
+-- ── WhatsApp message log (written by the Edge Functions as the service role)
+insert into whatsapp_messages (org_id, delivery_id, kind, to_phone, wa_id, status) values
+  ('00000000-0000-4000-8000-000000000001', 'DLV-00001', 'confirm', '966551234567', 'wamid.TEST1', 'sent');
+set role anon;
+select pg_temp.expect(pg_temp.raises($$select count(*) from whatsapp_messages$$), 'anonymous cannot read WhatsApp messages');
+set role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect((select count(*) from whatsapp_messages) = 0, 'customer cannot read WhatsApp messages');
+select pg_temp.as_user('00000000-0000-0000-0000-00000000000d');
+select pg_temp.expect((select count(*) from whatsapp_messages) = 1, 'dispatcher reads WhatsApp messages');
+select pg_temp.expect(pg_temp.blocked($$insert into whatsapp_messages (org_id, delivery_id, kind, status) values ('00000000-0000-4000-8000-000000000001', 'DLV-00001', 'confirm', 'sent')$$)
+  and pg_temp.blocked($$update whatsapp_messages set status = 'read'$$), 'staff cannot write WhatsApp messages');
+select pg_temp.expect(pg_temp.raises($$update organizations set whatsapp_send_time = '25:99'$$) or pg_temp.blocked($$update organizations set whatsapp_send_time = '25:99'$$), 'send time must be a time');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+select pg_temp.expect((select count(*) from whatsapp_messages) = 0, 'another company sees no WhatsApp messages');
+reset role;
+
 \echo ALL RLS TESTS PASSED

@@ -376,23 +376,8 @@ export const STANDARD_DISTRICTS = [
 ].map(([id, city, name, nameAr, lat, lng, access]) => ({ id, city, name, nameAr, lat, lng, access }))
 
 // ── customer confirmation (sent by WhatsApp): a private link per stop.
-export function newToken() {
-  const bytes = new Uint8Array(18)
-  globalThis.crypto.getRandomValues(bytes)
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-// Phone number in the international form wa.me needs (Saudi numbers: 05x… or 5x… become 9665x…).
-export function waNumber(phone) {
-  let d = String(phone || '').replace(/[^\d]/g, '')
-  if (d.startsWith('00')) d = d.slice(2)
-  if (d.startsWith('05') && d.length === 10) d = `966${d.slice(1)}`
-  else if (d.startsWith('5') && d.length === 9) d = `966${d}`
-  return d.length >= 11 ? d : null
-}
-export const confirmMessage = ({ recipient, company, store, reference, day, link }) =>
-  `مرحباً ${recipient || ''}، معك ${company}.\n`
-  + `شحنتك ${reference}${store ? ` من ${store}` : ''} ستصلك ${day}.\n`
-  + `فضلاً أكّد عنوانك واختر الوقت المناسب لاستلامها من الرابط:\n${link}`
+import { waNumber } from '../../supabase/functions/_shared/whatsapp.js'
+export { newToken, waNumber, confirmMessage } from '../../supabase/functions/_shared/whatsapp.js'
 export const waLink = (phone, text) => {
   const n = waNumber(phone)
   return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : null

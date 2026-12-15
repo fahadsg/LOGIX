@@ -11,7 +11,8 @@ import {
   LASTMILE_CITIES, DEPOTS, ACCESS, districtProfiles, routeTimes, settingsOf, clockAt, compassOf, bearing, OPEN_DELIVERY, minutesAfterStart, nextDay, confirmMessage, waLink,
 } from '../data/lastmile.js'
 import Modal from '../components/Modal.jsx'
-import { EaseBadge, DeliveryBadge, ConfirmBadge } from '../components/DeliveryBadge.jsx'
+import { EaseBadge, DeliveryBadge, ConfirmBadge, WhatsAppBadge } from '../components/DeliveryBadge.jsx'
+import WhatsAppAuto from '../components/WhatsAppAuto.jsx'
 import { fmtDay } from '../data/mock.js'
 import { useDistrictName } from '../i18n/useDistrictName.js'
 import { useT } from '../i18n/index.jsx'
@@ -213,6 +214,7 @@ function Confirmations({ city, day }) {
         <span className="text-slate-500">{t('{n} not sent', { n: mine.filter((d) => !d.confirmStatus).length })}</span>
         {noPhone > 0 && <span className="text-rose-700">{t('{n} without a phone number', { n: noPhone })}</span>}
       </div>
+      <WhatsAppAuto city={city} day={day} stops={mine} />
       {list && (
         <Modal title={t('WhatsApp messages')} onClose={() => setList(null)}>
           <p className="mb-3 text-xs text-slate-500">{t('Open each chat and press send. Automatic sending comes with a WhatsApp Business account.')}</p>
@@ -247,7 +249,9 @@ function Confirmations({ city, day }) {
 
 function Routes({ city, day }) {
   const { t } = useT()
-  const { deliveries, districts, drivers, vehicles, planDeliveries, setDeliveryDistrict, cancelDelivery, organization } = useData()
+  const { deliveries, districts, drivers, vehicles, planDeliveries, setDeliveryDistrict, cancelDelivery, organization, whatsappMessages } = useData()
+  const lastWa = new Map()
+  for (const m of [...whatsappMessages].reverse()) if (m.kind !== 'reply') lastWa.set(m.deliveryId, m)
   const dn = useDistrictName()
   const settings = settingsOf(organization)
   const [adding, setAdding] = useState(false)
@@ -375,7 +379,7 @@ function Routes({ city, day }) {
                   </select>
                 </td>
                 <td className="px-4 py-2"><DeliveryBadge delivery={d} /></td>
-                <td className="px-4 py-2"><ConfirmBadge delivery={d} /></td>
+                <td className="px-4 py-2"><ConfirmBadge delivery={d} /><WhatsAppBadge message={lastWa.get(d.id)} /></td>
                 <td className="px-4 py-2 text-end"><button onClick={() => cancelDelivery(d.id)} className="text-xs text-slate-500 hover:text-rose-700">{t('Cancel stop')}</button></td>
               </tr>
             ))}

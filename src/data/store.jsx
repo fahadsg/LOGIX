@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { loadAll, loadTable, persist, resetDemo, seedState, diffStates, rpc, needsUpgrade } from './backend.js'
+import { loadAll, loadTable, persist, resetDemo, seedState, diffStates, rpc, needsUpgrade, invokeFunction } from './backend.js'
+import { dueForConfirm, sendBatch } from '../../supabase/functions/_shared/whatsapp.js'
 import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId, warehouseOf, customerPallets, todayStr } from './inventory.js'
 import { unbilledServices, dayBefore } from './billing.js'
 import { timeline, buildInvoice, setCurrency } from './mock.js'
@@ -209,6 +210,15 @@ export function DataProvider({ children }) {
     }).filter((b) => b.shipments.length || b.services.lines.length)
     const invoicedIds = new Set(activeInvoices(data.invoices).flatMap((i) => i.shipmentIds))
 
+    const refreshDeliveries = async () => {
+      try {
+        const [rows, messages] = await Promise.all([loadTable('deliveries'), loadTable('whatsappMessages')])
+        if (!rows) return
+        const next = { ...dataRef.current, deliveries: rows, whatsappMessages: messages || dataRef.current.whatsappMessages || [] }
+        dataRef.current = next
+        setData(next)
+      } catch (e) { setError(e.message) }
+    }
     return {
       ...data,
       shipments,
@@ -234,6 +244,7 @@ export function DataProvider({ children }) {
       storageDays: mine(data.storageDays || []),
       districts: data.districts || [],
       deliveries: mine(data.deliveries || []),
+      whatsappMessages: isCustomer ? [] : data.whatsappMessages || [],
       billable,
       saving,
       error,
@@ -755,15 +766,7 @@ export function DataProvider({ children }) {
       },
 
       // Fetches the latest stops (customers' answers arrive from their confirmation links).
-      async refreshDeliveries() {
-        try {
-          const rows = await loadTable('deliveries')
-          if (!rows) return
-          const next = { ...dataRef.current, deliveries: rows }
-          dataRef.current = next
-          setData(next)
-        } catch (e) { setError(e.message) }
-      },
+      refreshDeliveries,
 
       // Gives every open stop of a city's day that has a phone number a private confirmation link (once).
       // Returns the stops to message: [{ delivery, token }].
@@ -780,6 +783,36 @@ export function DataProvider({ children }) {
             ? { ...y, confirmToken: tokens.get(y.id), confirmStatus: 'sent', confirmSentAt: sentAt } : y)),
         }))
         return ok === false ? null : list.map((x) => ({ delivery: dataRef.current.deliveries.find((y) => y.id === x.id), token: tokens.get(x.id) }))
+      },
+
+      // Sends the confirmation message to every stop of the day that has not had one. In demo mode nothing
+      // leaves the browser: the same code runs with a pretend WhatsApp. Returns { sent, failed, errors } or null.
+      async sendWhatsApp({ city, day }) {
+        if (!isDemo) {
+          try {
+            const r = await invokeFunction('whatsapp-send', { action: 'send', city, day })
+            await refreshDeliveries()
+            return r
+          } catch (e) { setError(translate(e.message)); return null }
+        }
+        const d = dataRef.current
+        const org = d.organizations[0]
+        const marks = new Map()
+        const rows = []
+        let n = (d.whatsappMessages || []).length
+        const r = await sendBatch({
+          org, confirm: dueForConfirm(d.deliveries || [], { day, city }), origin: window.location.origin,
+          customers: new Map(d.customers.map((c) => [c.id, c.name])),
+          repo: { markSent: async (id, token, at) => { marks.set(id, { token, at }) }, log: async (list) => { rows.push(...list) } },
+          send: async () => ({ ok: true, id: `wamid.demo${++n}` }),
+        })
+        const ok = await commit((x) => ({
+          ...x,
+          deliveries: x.deliveries.map((y) => (marks.has(y.id) && !y.confirmStatus
+            ? { ...y, confirmToken: y.confirmToken || marks.get(y.id).token, confirmStatus: 'sent', confirmSentAt: marks.get(y.id).at } : y)),
+          whatsappMessages: [...rows.map((m) => ({ id: crypto.randomUUID(), ...m })), ...(x.whatsappMessages || [])],
+        }))
+        return ok === false ? null : r
       },
 
       cancelDelivery: (id) => commit((d) => ({

@@ -245,6 +245,16 @@ end $$;
 revoke execute on function public.log_change() from public;
 grant execute on function public.create_organization(text, text), public.accept_invitation() to authenticated;
 
+-- ───────────────────────── table privileges (newer Supabase projects grant none by default)
+-- Signed-in users get table access; RLS below decides which rows. anon gets nothing.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  organizations, profiles, customers, drivers, vehicles, warehouses,
+  shipments, invoices, rate_cards, invitations to authenticated;
+grant select on audit_log to authenticated;
+grant execute on function public.my_org(), public.my_role(), public.my_customer(),
+  public.is_staff(), public.is_admin() to authenticated;
+
 -- ───────────────────────── Row Level Security: everything is scoped to the caller's organization
 alter table organizations enable row level security;
 alter table profiles      enable row level security;

@@ -2,8 +2,6 @@
 --   psql -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql
 -- Any failed check raises an exception and stops the run.
 grant usage on schema public to authenticated;
-grant all on all tables in schema public to authenticated;
-grant execute on all functions in schema public to authenticated;
 
 insert into auth.users values
   ('00000000-0000-0000-0000-00000000000a', 'admin@demo.test', now()),

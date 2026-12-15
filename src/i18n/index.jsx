@@ -10,7 +10,7 @@ export function LangProvider({ children }) {
   const [lang, setLang] = useState(() => {
     const saved = localStorage.getItem(KEY)
     if (saved === 'ar' || saved === 'en') return saved
-    return navigator.language?.startsWith('ar') ? 'ar' : 'en'
+    return 'ar' // Arabic by default for everyone; the toggle switches to English and is remembered
   })
   setModuleLang(lang)
 

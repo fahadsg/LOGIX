@@ -521,3 +521,15 @@ test('operations: cycle count corrects stock; reports show movements, slow mover
   await page.getByRole('button', { name: 'Low stock' }).click()
   await expect(page.getByRole('table', { name: 'Low stock' })).toContainText('ANT-OIL-12')
 })
+
+test('the portal opens in Arabic by default and remembers English', async ({ browser }) => {
+  const page = await (await browser.newContext({ locale: 'en-US' })).newPage()
+  await page.goto('/login')
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'ar')
+  await page.getByRole('button', { name: 'English' }).click()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
+})
+

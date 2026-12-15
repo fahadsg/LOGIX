@@ -21,7 +21,8 @@ async function loadProfile(authUser) {
   if (!data) {
     const res = await supabase.rpc('accept_invitation')
     if (res.error) throw new Error(res.error.message)
-    data = res.data
+    // PostgREST returns a null composite as an object of nulls, so check the id.
+    data = res.data?.id ? res.data : null
   }
   if (!data) return { id: authUser.id, email: authUser.email, needsOnboarding: true }
   return { id: authUser.id, email: authUser.email, fullName: data.full_name, role: data.role, customerId: data.customer_id, orgId: data.org_id }

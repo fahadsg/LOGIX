@@ -15,6 +15,7 @@ const en = {
   'entity:all': 'All types', 'entity:shipment': 'shipment', 'entity:vehicle': 'vehicle', 'entity:customer': 'customer',
   'entity:invoice': 'invoice', 'entity:rate': 'rate', 'entity:member': 'a member', 'entity:invitation': 'an invitation', 'entity:company': 'company details', 'entity:driver': 'driver', 'entity:warehouse': 'warehouse', 'entity:product': 'product', 'entity:location': 'storage location', 'entity:stock': 'stock', 'entity:receipt': 'receipt', 'entity:order': 'order', 'entity:count': 'stock count',
   'receipt:Expected': 'Expected', 'receipt:Receiving': 'Receiving', 'receipt:Completed': 'Completed', 'receipt:Cancelled': 'Cancelled',
+  'currency:SAR': 'Saudi riyal (SAR)', 'currency:USD': 'US dollar (USD)',
   'service:storage': 'Storage', 'service:inbound': 'Inbound handling', 'service:outbound': 'Outbound handling',
   'movement:receipt': 'Receipt', 'movement:shipment': 'Shipment', 'movement:move': 'Move', 'movement:adjust': 'Adjustment', 'movement:count': 'Count',
   'count:Open': 'Open', 'count:Completed': 'Completed', 'count:Cancelled': 'Cancelled',

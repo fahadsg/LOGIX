@@ -5,12 +5,14 @@ import { useData } from '../data/store.jsx'
 import { useAuth } from '../data/auth.jsx'
 import { can } from '../data/roles.js'
 import { fmtDate, fmtMoney, isOverdue, shipmentCharge, VAT_RATE } from '../data/mock.js'
+import { sellerGaps, signedTotal } from '../data/zatca.js'
 import InvoiceBadge from '../components/InvoiceBadge.jsx'
 import { useT } from '../i18n/index.jsx'
 
 function Rates() {
   const { t } = useT()
-  const { rateCard, saveRates } = useData()
+  const { rateCard, saveRates, organization } = useData()
+  const currency = organization.currency || 'SAR'
   const [rows, setRows] = useState(rateCard.map((r) => ({ ...r })))
   const [saved, setSaved] = useState(false)
   const dirty = rows.some((r, i) => r.baseFee !== rateCard[i].baseFee || r.perKg !== rateCard[i].perKg)
@@ -23,7 +25,7 @@ function Rates() {
       <p className="mt-1 text-xs text-slate-500">{t('Charge per shipment = base fee + rate × weight. VAT {n}% is added on invoices. Changes apply to invoices generated afterwards.', { n: VAT_RATE * 100 })}</p>
       <table className="mt-4 w-full text-sm">
         <thead className="text-start text-xs uppercase tracking-wide text-slate-500">
-          <tr><th className="py-2 font-medium">{t("Mode")}</th><th className="py-2 font-medium">{t("Base fee (USD)")}</th><th className="py-2 font-medium">{t("Per kg (USD)")}</th><th className="py-2 text-end font-medium">{t("500 kg example")}</th></tr>
+          <tr><th className="py-2 font-medium">{t("Mode")}</th><th className="py-2 font-medium">{t('Base fee ({c})', { c: currency })}</th><th className="py-2 font-medium">{t('Per kg ({c})', { c: currency })}</th><th className="py-2 text-end font-medium">{t("500 kg example")}</th></tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {rows.map((r, i) => (
@@ -117,7 +119,7 @@ function ReadyToInvoice() {
 
 export default function Billing() {
   const { t } = useT()
-  const { invoices, customers, billable, generateInvoices } = useData()
+  const { invoices, customers, billable, generateInvoices, organization } = useData()
   const { user } = useAuth()
   const manage = can(user, 'billing:manage')
   const [tab, setTab] = useState('invoices')
@@ -128,7 +130,7 @@ export default function Billing() {
   const overdue = unpaid.filter((i) => isOverdue(i))
   const sum = (l) => l.reduce((t, i) => t + i.total, 0)
   const list = invoices
-    .filter((i) => filter === 'All' || (filter === 'Overdue' ? isOverdue(i) : i.status === filter))
+    .filter((i) => filter === 'All' || (filter === 'Overdue' ? isOverdue(i) : filter === 'Credit notes' ? i.kind === 'credit' : i.status === filter))
     .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))
 
   return (
@@ -145,6 +147,13 @@ export default function Billing() {
           </button>
         )}
       </div>
+
+      {manage && sellerGaps(organization).length > 0 && (
+        <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {t('For ZATCA-compliant tax invoices, complete the company profile: {fields}.', { fields: sellerGaps(organization).map((g) => t(g)).join(t(', ')) })}
+          {' '}<Link to="/settings" className="font-medium underline">{t('Open settings')}</Link>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[['Outstanding', fmtMoney(sum(unpaid)), t('{n} unpaid', { n: unpaid.length }), 'text-slate-500'],
@@ -171,7 +180,7 @@ export default function Billing() {
         <>
           {manage && <ReadyToInvoice />}
           <div className="flex w-fit gap-1 rounded-md border border-slate-200 bg-white p-1">
-            {['All', 'Unpaid', 'Overdue', 'Paid'].map((s) => (
+            {['All', 'Unpaid', 'Overdue', 'Paid', 'Credit notes'].map((s) => (
               <button key={s} onClick={() => setFilter(s)}
                 className={`rounded px-2.5 py-1 text-xs font-medium ${filter === s ? 'bg-ink text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{t(s)}</button>
             ))}
@@ -189,7 +198,7 @@ export default function Billing() {
                     <td className="tabular px-4 py-3 text-slate-600">{i.shipmentIds.length}</td>
                     <td className="px-4 py-3 text-slate-600">{fmtDate(i.issuedAt)}</td>
                     <td className={`px-4 py-3 ${isOverdue(i) ? 'text-rose-700' : 'text-slate-600'}`}>{fmtDate(i.dueAt)}</td>
-                    <td className="tabular px-4 py-3 text-end font-medium text-ink">{fmtMoney(i.total)}</td>
+                    <td className="tabular px-4 py-3 text-end font-medium text-ink">{fmtMoney(signedTotal(i), i.currency)}</td>
                     <td className="px-4 py-3"><InvoiceBadge invoice={i} /></td>
                   </tr>
                 ))}

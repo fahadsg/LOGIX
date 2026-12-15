@@ -88,8 +88,17 @@
 - **Alerts**: expired lots, lots expiring within 30 days, and stock below the reorder level
 - Database: `supabase/migrations/007_operations.sql`
 
+## Phase 11 — E-invoicing (ZATCA phase 1) ✅
+- **Tax invoices**: standard (B2B) when the customer has a VAT number, simplified (B2C) otherwise; Arabic title; seller and buyer VAT numbers and national address; issue and supply dates; lines with taxable amount, VAT and total incl. VAT
+- **QR code** on every invoice (seller, VAT number, time, total, VAT; TLV base64 as ZATCA specifies)
+- **UBL 2.1 XML** download (ZATCA profile, with UUID and invoice counter), ready for the integration phase
+- **Credit notes**: an unpaid invoice is cancelled in full with a reason; its shipments and services can then be invoiced again
+- **Issued invoices are final**: the database refuses changes and deletions (only payment status changes); seller and buyer details are frozen at issue
+- **Invoice currency** (SAR or USD) and VAT number validation in Settings and on customers
+- Database: `supabase/migrations/008_einvoicing.sql`
+
 ## Not built yet (ideas for next phases)
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)
 - Real GPS positions on the live map (driver app or telematics integration)
 - Online payment of invoices (e.g. Stripe, Moyasar, HyperPay)
-- ZATCA-compliant e-invoices (QR code, XML) for Saudi Arabia
+- ZATCA phase 2 (integration): sign invoices with a ZATCA certificate (CSID) and clear / report them through the Fatoora API — needs a server (Supabase Edge Function) and registration with ZATCA

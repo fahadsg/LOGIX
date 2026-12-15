@@ -79,6 +79,7 @@ select pg_temp.expect(pg_temp.blocked($$update profiles set role = 'admin'$$), '
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000d');
 select pg_temp.expect((select count(*) from vehicles) = 14, 'dispatcher sees fleet');
 select pg_temp.expect((select count(*) from invoices) = 0, 'dispatcher cannot see invoices');
+select pg_temp.expect(pg_temp.raises($$select credit_invoice('INV-2026101', 'CN-D1', gen_random_uuid(), 99, now(), 'x')$$), 'dispatcher cannot issue credit notes');
 select pg_temp.expect(not pg_temp.blocked($$update vehicles set status = 'Available' where id = 'TRK-113'$$), 'dispatcher can update vehicles');
 select pg_temp.expect(pg_temp.blocked($$update customers set city = 'X'$$), 'dispatcher cannot edit customers');
 select pg_temp.expect(pg_temp.blocked($$update rate_cards set per_kg = 9$$), 'dispatcher cannot edit rates');
@@ -187,6 +188,25 @@ insert into invoices (id, customer_id, shipment_ids, due_at, subtotal, vat, tota
   values ('INV-S1', 'CUS-003', '{}', now() + interval '30 days', 10, 1.5, 11.5, '2026-12-01', '2026-12-10', '[{"code": "storage", "quantity": 10, "rate": 1, "amount": 10}]');
 select pg_temp.expect((select service_lines -> 0 ->> 'code' from invoices where id = 'INV-S1') = 'storage', 'invoices hold warehouse service lines');
 select pg_temp.expect((select count(*) from invoices where id <> 'INV-S1') = 7, 'admin sees invoices');
+-- e-invoicing (ZATCA)
+select pg_temp.expect((select icv from invoices where id = 'INV-S1') = 8 and (select uuid from invoices where id = 'INV-S1') is not null, 'new invoice gets the next counter and a UUID');
+select pg_temp.expect((select count(*) from invoices where seller ->> 'vatNumber' = '310123456700003') = 7, 'seed invoices carry the seller details');
+select pg_temp.expect(pg_temp.raises($$insert into invoices (id, customer_id, shipment_ids, due_at, subtotal, vat, total, icv) values ('INV-S2', 'CUS-003', '{}', now(), 1, 0.15, 1.15, 1)$$), 'invoice counter is unique');
+select pg_temp.expect(pg_temp.raises($$update invoices set total = 1 where id = 'INV-S1'$$), 'issued invoice amounts cannot change');
+select pg_temp.expect(pg_temp.raises($$update invoices set buyer = '{}' where id = 'INV-S1'$$), 'issued invoice buyer cannot change');
+select pg_temp.expect(pg_temp.raises($$delete from invoices where id = 'INV-S1'$$), 'issued invoices cannot be deleted');
+select pg_temp.expect(not pg_temp.blocked($$update invoices set status = 'Paid', paid_at = now() where id = 'INV-S1'$$)
+  and not pg_temp.blocked($$update invoices set status = 'Unpaid', paid_at = null where id = 'INV-S1'$$), 'payment status can still change');
+select pg_temp.expect(pg_temp.raises($$update invoices set status = 'Credited' where id = 'INV-S1'$$), 'an invoice is cancelled only with a credit note');
+select pg_temp.expect(pg_temp.raises($$insert into invoices (id, customer_id, shipment_ids, due_at, subtotal, vat, total, kind, original_id, reason, status) values ('CN-X', 'CUS-003', '{}', now(), 1, 0.15, 1.15, 'credit', 'INV-S1', 'x', 'Issued')$$), 'credit notes cannot be inserted directly');
+select pg_temp.expect(pg_temp.raises($$select credit_invoice('INV-S1', 'CN-T1', gen_random_uuid(), 9, now(), ' ')$$), 'a credit note needs a reason');
+select pg_temp.expect(pg_temp.raises($$select credit_invoice('INV-S1', 'CN-T1', gen_random_uuid(), 9, now() - interval '1 day', 'Wrong rate')$$), 'a credit note is dated now');
+select credit_invoice('INV-S1', 'CN-T1', gen_random_uuid(), 9, now(), 'Wrong rate');
+select pg_temp.expect((select status from invoices where id = 'INV-S1') = 'Credited'
+  and (select kind || status || original_id || total from invoices where id = 'CN-T1') = 'creditIssuedINV-S111.5', 'credit note cancels the invoice in full');
+select pg_temp.expect(pg_temp.raises($$select credit_invoice('INV-S1', 'CN-T2', gen_random_uuid(), 10, now(), 'Again')$$), 'an invoice is credited once');
+select pg_temp.expect(pg_temp.raises($$update invoices set status = 'Paid' where id = 'INV-S1'$$) and pg_temp.raises($$update invoices set status = 'Paid' where id = 'CN-T1'$$), 'credited invoices and credit notes are closed');
+select pg_temp.expect((select count(*) from audit_log where entity = 'invoice' and entity_id = 'CN-T1') = 1, 'credit note is logged');
 select pg_temp.expect((select count(*) from profiles) = 3, 'admin sees team');
 select pg_temp.expect(pg_temp.blocked($$update profiles set role = 'dispatcher' where id = auth.uid()$$), 'admin cannot change own role');
 select pg_temp.expect(not pg_temp.blocked($$update profiles set role = 'admin' where email = 'disp@demo.test'$$), 'admin can change others role');

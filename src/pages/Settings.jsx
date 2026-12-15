@@ -7,6 +7,7 @@ import { ROLES } from '../data/roles.js'
 import { useT } from '../i18n/index.jsx'
 import { isDemo } from '../lib/supabase.js'
 import { fmtDateTime } from '../data/mock.js'
+import { CURRENCIES, validVat } from '../data/zatca.js'
 
 const input = 'mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100'
 
@@ -15,24 +16,33 @@ function Company() {
   const { organization, saveOrganization } = useData()
   const [f, setF] = useState(organization)
   const [saved, setSaved] = useState(false)
-  const fields = [['name', 'Company name'], ['legalName', 'Legal name'], ['vatNumber', 'VAT number'], ['email', 'Billing email'], ['phone', 'Phone'], ['address', 'Address'], ['city', 'City'], ['country', 'Country']]
-  const dirty = fields.some(([k]) => (f[k] || '') !== (organization[k] || ''))
+  const fields = [['name', 'Company name'], ['legalName', 'Legal name'], ['vatNumber', 'VAT number'], ['crNumber', 'CR number'], ['email', 'Billing email'], ['phone', 'Phone'],
+    ['address', 'Street'], ['buildingNumber', 'Building number'], ['district', 'District'], ['city', 'City'], ['postalCode', 'Postal code'], ['country', 'Country']]
+  const keys = [...fields.map(([k]) => k), 'currency']
+  const dirty = keys.some((k) => (f[k] || '') !== (organization[k] || ''))
+  const vatBad = !!f.vatNumber?.trim() && !validVat(f.vatNumber)
 
   return (
-    <form onSubmit={async (e) => { e.preventDefault(); if (f.name?.trim()) setSaved(await saveOrganization(Object.fromEntries(fields.map(([k]) => [k, (f[k] || '').trim()])))) }}
+    <form onSubmit={async (e) => { e.preventDefault(); if (f.name?.trim() && !vatBad) setSaved(await saveOrganization(Object.fromEntries(keys.map((k) => [k, (f[k] || '').trim()])))) }}
       className="max-w-2xl rounded-lg border border-slate-200 bg-white p-6">
       <h2 className="text-sm font-semibold text-ink">{t('Company profile')}</h2>
-      <p className="mt-1 text-xs text-slate-500">{t('Shown on invoices and in the sidebar.')}</p>
+      <p className="mt-1 text-xs text-slate-500">{t('Shown on invoices and in the sidebar. Tax invoices (ZATCA) need the legal name, VAT number and full national address.')}</p>
       <div className="mt-5 grid gap-4 sm:grid-cols-2">
         {fields.map(([k, label]) => (
           <label key={k} className={`block text-sm font-medium text-slate-700 ${k === 'address' ? 'sm:col-span-2' : ''}`}>{t(label)}
             <input className={input} value={f[k] || ''} onChange={(e) => { setSaved(false); setF({ ...f, [k]: e.target.value }) }} required={k === 'name'} />
+            {k === 'vatNumber' && vatBad && <span className="mt-1 block text-xs text-rose-600">{t('A Saudi VAT number has 15 digits and starts and ends with 3')}</span>}
           </label>
         ))}
+        <label className="block text-sm font-medium text-slate-700">{t('Invoice currency')}
+          <select className={input} value={f.currency || 'SAR'} onChange={(e) => { setSaved(false); setF({ ...f, currency: e.target.value }) }}>
+            {CURRENCIES.map((c) => <option key={c} value={c}>{t(`currency:${c}`)}</option>)}
+          </select>
+        </label>
       </div>
       <div className="mt-5 flex items-center justify-end gap-3">
         {saved && <span className="text-xs text-emerald-700">{t('Saved')}</span>}
-        <button disabled={!dirty || !f.name?.trim()} className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Save changes')}</button>
+        <button disabled={!dirty || !f.name?.trim() || vatBad} className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{t('Save changes')}</button>
       </div>
     </form>
   )

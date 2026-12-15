@@ -4,7 +4,7 @@ import { seedState } from '../src/data/seed.js'
 import { DEMO_ORG_ID } from '../src/data/mock.js'
 
 const snake = (k) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
-const JSONB = new Set(['serviceLines', 'lineAmounts', 'events', 'changes'])
+const JSONB = new Set(['serviceLines', 'lineAmounts', 'events', 'changes', 'seller', 'buyer'])
 const lit = (v, col) => {
   if (v === null || v === undefined) return 'null'
   if (JSONB.has(col)) return `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { loadAll, persist, resetDemo, seedState, diffStates, rpc } from './backend.js'
+import { loadAll, persist, resetDemo, seedState, diffStates, rpc, needsUpgrade } from './backend.js'
 import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId, warehouseOf, customerPallets, todayStr } from './inventory.js'
 import { unbilledServices, dayBefore } from './billing.js'
 import { timeline, buildInvoice, setCurrency } from './mock.js'
@@ -158,7 +158,7 @@ export function DataProvider({ children }) {
     } catch (e) {
       dataRef.current = prev
       setData(prev)
-      setError(`${translate('Could not save:')} ${e.message}`)
+      setError(`${translate('Could not save:')} ${needsUpgrade(e.message) ? `${translate('The database needs an update: run the latest files in supabase/migrations.')} ` : ''}${e.message}`)
       return false
     } finally {
       setSaving(false)
@@ -694,6 +694,17 @@ export function DataProvider({ children }) {
   }, [data, user, saving, error, commit, resetAll])
 
   if (error && !data && !user?.needsOnboarding) {
+    if (needsUpgrade(error)) {
+      return (
+        <div className="grid h-full place-items-center p-6">
+          <div role="alert" className="max-w-lg rounded-lg border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+            <div className="font-semibold">{t('The database needs an update')}</div>
+            <p className="mt-2">{t('Some tables are missing. In Supabase, open SQL Editor and run the files in supabase/migrations in order (001 to the last one), then refresh this page. Running a file again is safe.')}</p>
+            <p className="mt-3 text-xs text-amber-800/80" dir="ltr">{error}</p>
+          </div>
+        </div>
+      )
+    }
     return <div className="grid h-full place-items-center p-6 text-center text-sm text-rose-700">{t("Could not load data:")} {error}</div>
   }
   if (user && !user.needsOnboarding && !data) {

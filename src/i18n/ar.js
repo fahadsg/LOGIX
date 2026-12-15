@@ -793,4 +793,7 @@ export default {
   "Al Rawdah": "الروضة",
   "Al Wurud": "الورود",
   "Al Faisaliyah": "الفيصلية",
+  'The database needs an update': 'قاعدة البيانات تحتاج تحديثاً',
+  'Some tables are missing. In Supabase, open SQL Editor and run the files in supabase/migrations in order (001 to the last one), then refresh this page. Running a file again is safe.': 'بعض الجداول غير موجودة. افتح SQL Editor في Supabase وشغّل ملفات supabase/migrations بالترتيب (من 001 إلى آخر ملف)، ثم حدّث هذه الصفحة. تشغيل الملف مرة ثانية آمن.',
+  'The database needs an update: run the latest files in supabase/migrations.': 'قاعدة البيانات تحتاج تحديثاً: شغّل آخر ملفات supabase/migrations.',
 }

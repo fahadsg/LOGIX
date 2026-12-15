@@ -132,6 +132,11 @@ export async function persist(prev, next) {
   }
 }
 
+// True when a Supabase error means the database is missing tables, columns or functions the app needs,
+// i.e. an update file in supabase/migrations has not been run yet.
+export const needsUpgrade = (msg) =>
+  /schema cache|does not exist|could not find the (table|function)|could not find the '.*' column/i.test(String(msg || ''))
+
 // Calls a database function (Supabase mode only).
 export async function rpc(name, args) {
   const { error } = await supabase.rpc(name, args)

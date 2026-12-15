@@ -15,7 +15,9 @@ const Ctx = createContext(null)
 
 // Signed-in user without a profile: join through a pending invitation, or create a company (onboarding).
 async function loadProfile(authUser) {
-  let { data } = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle()
+  const found = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle()
+  if (found.error) throw new Error(found.error.message)
+  let data = found.data
   if (!data) {
     const res = await supabase.rpc('accept_invitation')
     if (res.error) throw new Error(res.error.message)

@@ -39,7 +39,7 @@ export function DataProvider({ children }) {
   }, [])
 
   useEffect(() => {
-    if (!user) return
+    if (!user || user.needsOnboarding) return // no company yet: nothing to load
     let live = true
     loadAll()
       .then((d) => { if (live) { dataRef.current = d; setError(null); setLoaded({ owner: user.id, data: d }) } })
@@ -219,10 +219,10 @@ export function DataProvider({ children }) {
     }
   }, [data, user, saving, error, commit, resetAll])
 
-  if (error && !data) {
+  if (error && !data && !user?.needsOnboarding) {
     return <div className="grid h-full place-items-center p-6 text-center text-sm text-rose-700">{t("Could not load data:")} {error}</div>
   }
-  if (user && !data) {
+  if (user && !user.needsOnboarding && !data) {
     return <div className="grid h-full place-items-center text-sm text-slate-500">{t("Loading workspace…")}</div>
   }
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { loadAll, persist, resetDemo, seedState, diffStates, rpc } from './backend.js'
-import { stockId, locationId, goodQty, OPEN_RECEIPT } from './inventory.js'
+import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId } from './inventory.js'
 import { timeline, buildInvoice } from './mock.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
@@ -42,6 +42,26 @@ function applyCount(d, receiptId, edits) {
   if (!changed) return d
   return { ...d, receiptLines, receipts: r.status === 'Receiving' ? d.receipts : d.receipts.map((x) => (x.id === receiptId ? { ...x, status: 'Receiving' } : x)) }
 }
+
+// Picked quantities for an order being picked. edits: [{ id, pickedQty }]
+function applyPicked(d, orderId, edits) {
+  const o = d.orders.find((x) => x.id === orderId)
+  if (!o || o.status !== 'Picking') return d
+  const mine = new Set(d.orderLines.filter((l) => l.orderId === orderId).map((l) => l.id))
+  const byId = new Map(edits.map((e) => [e.id, e]))
+  let changed = false
+  const picks = d.picks.map((p) => {
+    const e = byId.get(p.id)
+    if (!e || !mine.has(p.lineId)) return p
+    const pickedQty = Math.max(0, Math.min(p.quantity, Math.round(Number(e.pickedQty) || 0)))
+    if (pickedQty === p.pickedQty) return p
+    changed = true
+    return { ...p, pickedQty }
+  })
+  return changed ? { ...d, picks } : d
+}
+
+const pad3 = (id) => id.replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)
 
 const nextNumber = (list, prefix) =>
   `${prefix}-${Math.max(0, ...list.map((x) => Number(String(x.id).split('-')[1]) || 0)) + 1}`
@@ -111,6 +131,7 @@ export function DataProvider({ children }) {
       !d.shipments.some((s) => s.vehicleId === vehicleId && s.id !== exceptShipmentId && s.status !== 'Delivered')
     const ownProducts = new Set(mine(data.products || []).map((p) => p.id))
     const ownReceipts = new Set(mine(data.receipts || []).map((r) => r.id))
+    const ownOrders = new Set(mine(data.orders || []).map((o) => o.id))
     const invoicedIds = new Set(data.invoices.flatMap((i) => i.shipmentIds))
 
     return {
@@ -127,6 +148,9 @@ export function DataProvider({ children }) {
       locations: user?.role === 'customer' ? [] : data.locations || [],
       receipts: mine(data.receipts || []),
       receiptLines: user?.role === 'customer' ? (data.receiptLines || []).filter((l) => ownReceipts.has(l.receiptId)) : data.receiptLines || [],
+      orders: mine(data.orders || []),
+      orderLines: user?.role === 'customer' ? (data.orderLines || []).filter((l) => ownOrders.has(l.orderId)) : data.orderLines || [],
+      picks: user?.role === 'customer' ? [] : data.picks || [],
       saving,
       error,
       clearError: () => setError(null),
@@ -230,7 +254,7 @@ export function DataProvider({ children }) {
       // Not while it holds stock. Its empty storage locations go with it (the database cascades the same way).
       deleteWarehouse: (id) => commit((d) => {
         const locs = new Set(d.locations.filter((l) => l.warehouseId === id).map((l) => l.id))
-        if (d.stock.some((s) => locs.has(s.locationId)) || d.receipts.some((r) => r.warehouseId === id)) return d
+        if (d.stock.some((s) => locs.has(s.locationId)) || d.receipts.some((r) => r.warehouseId === id) || d.orders.some((o) => o.warehouseId === id)) return d
         return { ...d, warehouses: d.warehouses.filter((w) => w.id !== id), locations: d.locations.filter((l) => !locs.has(l.id)) }
       }),
 
@@ -244,7 +268,7 @@ export function DataProvider({ children }) {
         })
         return ok === false ? null : id
       },
-      deleteProduct: (id) => commit((d) => (d.stock.some((s) => s.productId === id) || d.receiptLines.some((l) => l.productId === id)
+      deleteProduct: (id) => commit((d) => (d.stock.some((s) => s.productId === id) || d.receiptLines.some((l) => l.productId === id) || d.orderLines.some((l) => l.productId === id)
         ? d : { ...d, products: d.products.filter((p) => p.id !== id) })),
       // Adds the codes that don't exist yet in that warehouse; returns how many were added.
       async addLocations(warehouseId, codes, capacityPallets) {
@@ -257,7 +281,7 @@ export function DataProvider({ children }) {
       updateLocation: (id, capacityPallets) => commit((d) => ({
         ...d, locations: d.locations.map((l) => (l.id === id ? { ...l, capacityPallets } : l)),
       })),
-      deleteLocation: (id) => commit((d) => (d.stock.some((s) => s.locationId === id) ? d : { ...d, locations: d.locations.filter((l) => l.id !== id) })),
+      deleteLocation: (id) => commit((d) => (d.stock.some((s) => s.locationId === id) || d.picks.some((p) => p.locationId === id) ? d : { ...d, locations: d.locations.filter((l) => l.id !== id) })),
       // Sets the quantity of a product at a location (0 removes the row).
       setStock: (productId, locId, quantity) => commit((d) => ({ ...d, stock: withQuantity(d.stock, productId, locId, () => quantity) })),
       moveStock: (productId, fromLoc, toLoc, quantity) => commit((d) => {
@@ -321,6 +345,100 @@ export function DataProvider({ children }) {
       cancelReceipt: (id) => commit((d) => ({
         ...d, receipts: d.receipts.map((r) => (r.id === id && OPEN_RECEIPT.includes(r.status) ? { ...r, status: 'Cancelled' } : r)),
       })),
+
+      // ── dispatch
+      // Creates or edits an open order. lines: [{ id?, productId, quantity }]; missing lines are removed.
+      async saveOrder(input, lines) {
+        const id = input.id || pad3(nextNumber(data.orders, 'ORD'))
+        const ok = await commit((d) => {
+          const prev = d.orders.find((o) => o.id === id)
+          if (prev && prev.status !== 'Open') return d
+          const rec = { status: 'Open', notes: null, shipTo: null, reference: null, requiredAt: null, shipmentId: null, shippedAt: null, ...prev, ...input, id, createdAt: prev?.createdAt || new Date().toISOString() }
+          const old = new Map(d.orderLines.filter((l) => l.orderId === id).map((l) => [l.id, l]))
+          let n = Math.max(0, ...[...old.keys()].map((k) => Number(k.split('/')[1]) || 0))
+          const mineLines = lines.map((l) => {
+            const was = old.get(l.id)
+            if (was && was.productId === l.productId && was.quantity === l.quantity) return was
+            return was ? { ...was, productId: l.productId, quantity: l.quantity } : { id: `${id}/${++n}`, orderId: id, productId: l.productId, quantity: l.quantity }
+          })
+          return {
+            ...d,
+            orders: prev ? d.orders.map((o) => (o.id === id ? rec : o)) : [rec, ...d.orders],
+            orderLines: [...d.orderLines.filter((l) => l.orderId !== id), ...mineLines],
+          }
+        })
+        return ok === false ? null : id
+      },
+      // Reserves stock: builds the pick list from what isn't reserved by other pick lists.
+      // Lines without enough stock get what there is; the order shows them as short.
+      startPicking: (orderId) => commit((d) => {
+        const o = d.orders.find((x) => x.id === orderId)
+        if (!o || o.status !== 'Open') return d
+        const lines = d.orderLines.filter((l) => l.orderId === orderId)
+        const picks = lines.flatMap((l) => allocate(d, o.warehouseId, l.productId, l.quantity, orderId).picks
+          .map((p) => ({ id: pickId(l.id, p.locationId), lineId: l.id, locationId: p.locationId, quantity: p.quantity, pickedQty: 0 })))
+        if (!picks.length) return d
+        const mine = new Set(lines.map((l) => l.id))
+        return {
+          ...d,
+          picks: [...d.picks.filter((p) => !mine.has(p.lineId)), ...picks],
+          orders: d.orders.map((x) => (x.id === orderId ? { ...x, status: 'Picking' } : x)),
+        }
+      }),
+      // Drops the pick list and frees the reserved stock.
+      releasePicking: (orderId) => commit((d) => {
+        const o = d.orders.find((x) => x.id === orderId)
+        if (!o || o.status !== 'Picking') return d
+        const mine = new Set(d.orderLines.filter((l) => l.orderId === orderId).map((l) => l.id))
+        return { ...d, picks: d.picks.filter((p) => !mine.has(p.lineId)), orders: d.orders.map((x) => (x.id === orderId ? { ...x, status: 'Open' } : x)) }
+      }),
+      savePicked: (orderId, edits) => commit((d) => applyPicked(d, orderId, edits)),
+      // Saves the picked quantities, then takes them out of stock and creates the outbound shipment
+      // (one database transaction). Returns the shipment id, or null.
+      async shipOrder(orderId, edits) {
+        if ((await commit((d) => applyPicked(d, orderId, edits))) === false) return null
+        const shipmentId = isDemo ? nextNumber(dataRef.current.shipments, 'SHP') : `SHP-${Math.floor(Date.now() / 1000) % 1e8}`
+        let rpcArgs = null
+        const save = isDemo ? persist : () => rpc('ship_order', rpcArgs)
+        const ok = await commit((d) => {
+          const o = d.orders.find((x) => x.id === orderId)
+          if (!o || o.status !== 'Picking') return d
+          const lines = new Map(d.orderLines.filter((l) => l.orderId === orderId).map((l) => [l.id, l]))
+          const picked = d.picks.filter((p) => lines.has(p.lineId) && p.pickedQty > 0)
+          if (!picked.length) return d
+          let stock = d.stock
+          for (const p of picked) {
+            const productId = lines.get(p.lineId).productId
+            if ((stock.find((s) => s.id === stockId(productId, p.locationId))?.quantity || 0) < p.pickedQty) return d
+            stock = withQuantity(stock, productId, p.locationId, (q) => q - p.pickedQty)
+          }
+          const products = new Map(d.products.map((x) => [x.id, x]))
+          const weight = picked.reduce((w, p) => w + p.pickedQty * (products.get(lines.get(p.lineId).productId)?.weightKg || 0), 0)
+          const pieces = picked.reduce((n, p) => n + p.pickedQty, 0)
+          const wh = d.warehouses.find((w) => w.id === o.warehouseId)
+          const customer = d.customers.find((c) => c.id === o.customerId)
+          const now = new Date()
+          const eta = (o.requiredAt ? new Date(`${o.requiredAt}T17:00:00`) : new Date(now.getTime() + 2 * 86400000)).toISOString()
+          const events = timeline('Pending', now, wh?.city || '', o.destination)
+          rpcArgs = { p_order: orderId, p_shipment: shipmentId, p_events: events, p_eta: eta }
+          const shipment = {
+            id: shipmentId, customerId: o.customerId, customer: customer?.name || '', origin: wh?.city || '', destination: o.destination,
+            status: 'Pending', carrier: null, mode: 'Road', weightKg: Math.max(1, Math.round(weight * 100) / 100), pieces: Math.max(1, pieces),
+            valueUsd: 0, createdAt: now.toISOString(), eta, vehicleId: null, events,
+          }
+          return {
+            ...d, stock, shipments: [shipment, ...d.shipments],
+            orders: d.orders.map((x) => (x.id === orderId ? { ...x, status: 'Shipped', shipmentId, shippedAt: now.toISOString() } : x)),
+          }
+        }, save)
+        return ok ? shipmentId : null
+      },
+      cancelOrder: (orderId) => commit((d) => {
+        const o = d.orders.find((x) => x.id === orderId)
+        if (!o || !OPEN_ORDER.includes(o.status)) return d
+        const mine = new Set(d.orderLines.filter((l) => l.orderId === orderId).map((l) => l.id))
+        return { ...d, picks: d.picks.filter((p) => !mine.has(p.lineId)), orders: d.orders.map((x) => (x.id === orderId ? { ...x, status: 'Cancelled' } : x)) }
+      }),
 
       async saveCustomer(input) {
         const id = input.id || nextNumber(data.customers, 'CUS').replace(/-(\d+)$/, (_, n) => `-${n.padStart(3, '0')}`)

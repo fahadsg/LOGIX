@@ -13,8 +13,9 @@ export const currentLocale = () => LOCALES[current]
 const en = {
   'action:INSERT': 'created', 'action:UPDATE': 'updated', 'action:DELETE': 'deleted',
   'entity:all': 'All types', 'entity:shipment': 'shipment', 'entity:vehicle': 'vehicle', 'entity:customer': 'customer',
-  'entity:invoice': 'invoice', 'entity:rate': 'rate', 'entity:member': 'a member', 'entity:invitation': 'an invitation', 'entity:company': 'company details', 'entity:driver': 'driver', 'entity:warehouse': 'warehouse', 'entity:product': 'product', 'entity:location': 'storage location', 'entity:stock': 'stock', 'entity:receipt': 'receipt',
+  'entity:invoice': 'invoice', 'entity:rate': 'rate', 'entity:member': 'a member', 'entity:invitation': 'an invitation', 'entity:company': 'company details', 'entity:driver': 'driver', 'entity:warehouse': 'warehouse', 'entity:product': 'product', 'entity:location': 'storage location', 'entity:stock': 'stock', 'entity:receipt': 'receipt', 'entity:order': 'order',
   'receipt:Expected': 'Expected', 'receipt:Receiving': 'Receiving', 'receipt:Completed': 'Completed', 'receipt:Cancelled': 'Cancelled',
+  'order:Open': 'Open', 'order:Picking': 'Picking', 'order:Shipped': 'Shipped', 'order:Cancelled': 'Cancelled',
 }
 
 export function translate(key, vars, lang = current) {

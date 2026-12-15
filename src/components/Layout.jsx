@@ -1,7 +1,7 @@
 import { Suspense, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
-  LayoutDashboard, Package, MapPin, Truck, Warehouse, Boxes, PackageCheck, Users, Receipt, Settings, Search, Menu, X, Map, LogOut, AlertCircle,
+  LayoutDashboard, Package, MapPin, Truck, Warehouse, Boxes, PackageCheck, PackageOpen, Users, Receipt, Settings, Search, Menu, X, Map, LogOut, AlertCircle,
 } from 'lucide-react'
 import { useData } from '../data/store.jsx'
 import { useAuth } from '../data/auth.jsx'
@@ -21,6 +21,7 @@ const nav = [
   { to: '/warehouses', label: 'Warehouses', icon: Warehouse, perm: 'warehouses' },
   { to: '/inventory', label: 'Inventory', icon: Boxes, perm: 'inventory' },
   { to: '/receiving', label: 'Receiving', icon: PackageCheck, perm: 'inventory' },
+  { to: '/orders', label: 'Orders', icon: PackageOpen, perm: 'inventory' },
   { to: '/customers', label: 'Customers', icon: Users, perm: 'customers' },
   { to: '/billing', label: 'Billing', icon: Receipt, perm: 'billing', customerLabel: 'Invoices' },
   { to: '/settings', label: 'Settings', icon: Settings, perm: 'settings' },

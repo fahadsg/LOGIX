@@ -50,3 +50,35 @@ describe('put-away suggestion', () => {
     expect(goodQty({ receivedQty: '', damagedQty: 0 })).toBe(0)
   })
 })
+
+describe('pick allocation', () => {
+  const loc = (code, cap = 10) => ({ id: `W/${code}`, warehouseId: 'W', code, capacityPallets: cap })
+  const base = {
+    products: [{ id: 'P', unitsPerPallet: 1 }],
+    locations: [loc('A-01'), loc('A-02'), loc('A-03')],
+    stock: [
+      { id: 'P@W/A-01', productId: 'P', locationId: 'W/A-01', quantity: 5 },
+      { id: 'P@W/A-02', productId: 'P', locationId: 'W/A-02', quantity: 20 },
+      { id: 'P@W/A-03', productId: 'P', locationId: 'W/A-03', quantity: 8 },
+    ],
+    orders: [], orderLines: [], picks: [],
+  }
+  it('takes everything from the smallest location that covers it', async () => {
+    const { allocate } = await import('../src/data/inventory.js')
+    expect(allocate(base, 'W', 'P', 7)).toEqual({ picks: [{ locationId: 'W/A-03', quantity: 7 }], short: 0 })
+  })
+  it('splits over the largest locations and reports a shortage', async () => {
+    const { allocate } = await import('../src/data/inventory.js')
+    expect(allocate(base, 'W', 'P', 30)).toEqual({ picks: [{ locationId: 'W/A-02', quantity: 20 }, { locationId: 'W/A-03', quantity: 8 }, { locationId: 'W/A-01', quantity: 2 }], short: 0 })
+    expect(allocate(base, 'W', 'P', 40).short).toBe(7)
+  })
+  it("respects other orders' reservations but not the order's own", async () => {
+    const { allocate, availableQty } = await import('../src/data/inventory.js')
+    const d = { ...base, orders: [{ id: 'O1', status: 'Picking' }, { id: 'O2', status: 'Shipped' }],
+      orderLines: [{ id: 'O1/1', orderId: 'O1', productId: 'P' }, { id: 'O2/1', orderId: 'O2', productId: 'P' }],
+      picks: [{ id: 'x', lineId: 'O1/1', locationId: 'W/A-02', quantity: 18 }, { id: 'y', lineId: 'O2/1', locationId: 'W/A-03', quantity: 8 }] }
+    expect(availableQty(d, 'W', 'P')).toBe(15) // 33 − 18 reserved by O1; shipped O2 reserves nothing
+    expect(availableQty(d, 'W', 'P', 'O1')).toBe(33)
+    expect(allocate(d, 'W', 'P', 7).picks).toEqual([{ locationId: 'W/A-03', quantity: 7 }])
+  })
+})

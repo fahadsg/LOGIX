@@ -1,6 +1,6 @@
 import { isOverdue } from './mock.js'
 import { can } from './roles.js'
-import { warehousePallets, isReceiptOverdue, OPEN_RECEIPT, todayStr } from './inventory.js'
+import { warehousePallets, isReceiptOverdue, OPEN_RECEIPT, todayStr, isOrderLate, OPEN_ORDER } from './inventory.js'
 
 // Derived from current data, so they're always in sync. "Read" state is kept per browser.
 export function buildNotifications(data, user) {
@@ -35,6 +35,11 @@ export function buildNotifications(data, user) {
       if (isReceiptOverdue(r, today)) out.push({ key: `rcv-late:${r.id}`, tone: 'warn', text: ['Receipt {id} is late', { id: r.id }], to: `/receiving/${r.id}` })
       else if (OPEN_RECEIPT.includes(r.status) && r.expectedAt === today)
         out.push({ key: `rcv-today:${r.id}`, tone: 'info', text: ['Receipt {id} is expected today', { id: r.id }], to: `/receiving/${r.id}` })
+    }
+    for (const o of data.orders || []) {
+      if (isOrderLate(o, today)) out.push({ key: `ord-late:${o.id}`, tone: 'warn', text: ['Order {id} is past its required date', { id: o.id }], to: `/orders/${o.id}` })
+      else if (OPEN_ORDER.includes(o.status) && o.requiredAt === today)
+        out.push({ key: `ord-today:${o.id}`, tone: 'info', text: ['Order {id} must ship today', { id: o.id }], to: `/orders/${o.id}` })
     }
   }
   const rank = { bad: 0, warn: 1, info: 2 }

@@ -152,9 +152,9 @@ function Team() {
 
 const ENTITY_LINK = {
   shipment: (id) => `/shipments/${id}`, customer: (id) => `/customers/${id}`, invoice: (id) => `/billing/${id}`,
-  product: (id) => `/inventory/products/${id}`, receipt: (id) => `/receiving/${id}`, stock: (id) => `/inventory/products/${id.split('@')[0]}`,
+  product: (id) => `/inventory/products/${id}`, receipt: (id) => `/receiving/${id}`, order: (id) => `/orders/${id}`, stock: (id) => `/inventory/products/${id.split('@')[0]}`,
 }
-const FIELD_LABEL = { status: 'Status', vehicleId: 'Assigned vehicle', driverId: 'Driver', paidAt: 'Paid', role: 'Role', customerId: 'Customer', weightKg: 'Weight', pieces: 'Pieces', eta: 'ETA', baseFee: 'Base fee (USD)', perKg: 'Per kg (USD)', name: 'Name', carrier: 'Carrier', mode: 'Mode', origin: 'Origin', destination: 'Destination', plate: 'Plate number', capacityKg: 'Capacity (kg)', odometerKm: 'Odometer (km)', nextServiceKm: 'Next service at (km)', phone: 'Phone', capacityPallets: 'Capacity (pallets)', usedPallets: 'Pallets in use', docks: 'Loading docks', manager: 'Manager', quantity: 'Quantity', sku: 'SKU', unit: 'Unit', unitsPerPallet: 'Units per pallet', expectedAt: 'Expected on', reference: 'Customer reference' }
+const FIELD_LABEL = { status: 'Status', vehicleId: 'Assigned vehicle', driverId: 'Driver', paidAt: 'Paid', role: 'Role', customerId: 'Customer', weightKg: 'Weight', pieces: 'Pieces', eta: 'ETA', baseFee: 'Base fee (USD)', perKg: 'Per kg (USD)', name: 'Name', carrier: 'Carrier', mode: 'Mode', origin: 'Origin', destination: 'Destination', plate: 'Plate number', capacityKg: 'Capacity (kg)', odometerKm: 'Odometer (km)', nextServiceKm: 'Next service at (km)', phone: 'Phone', capacityPallets: 'Capacity (pallets)', usedPallets: 'Pallets in use', docks: 'Loading docks', manager: 'Manager', quantity: 'Quantity', sku: 'SKU', unit: 'Unit', unitsPerPallet: 'Units per pallet', expectedAt: 'Expected on', reference: 'Customer reference', requiredAt: 'Required by', shipTo: 'Ship to' }
 
 export function Activity() {
   const { t, dir } = useT()
@@ -168,7 +168,7 @@ export function Activity() {
       <div className="flex flex-wrap items-center gap-3 px-5 py-4">
         <h2 className="text-sm font-semibold text-ink">{t('Activity')}</h2>
         <select value={entity} onChange={(e) => setEntity(e.target.value)} className="ms-auto rounded-md border border-slate-200 bg-white px-2 py-1 text-sm">
-          {['all', 'shipment', 'vehicle', 'driver', 'warehouse', 'product', 'location', 'stock', 'receipt', 'customer', 'invoice', 'rate', 'member', 'invitation', 'company'].map((k) => <option key={k} value={k}>{t(`entity:${k}`)}</option>)}
+          {['all', 'shipment', 'vehicle', 'driver', 'warehouse', 'product', 'location', 'stock', 'receipt', 'order', 'customer', 'invoice', 'rate', 'member', 'invitation', 'company'].map((k) => <option key={k} value={k}>{t(`entity:${k}`)}</option>)}
         </select>
       </div>
       <ul className="divide-y divide-slate-100 border-t border-slate-100">

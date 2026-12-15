@@ -62,10 +62,17 @@
 - Saving now writes parent records before children and deletes children first
 - Database: `supabase/migrations/004_receiving.sql`
 
+## Phase 8 — Warehouse 3: dispatch ✅
+- **Orders** (outbound): customer, ship-from warehouse, destination city, ship-to, required date, reference, products; available quantity shown per line
+- **Pick list**: reserves stock by location, visiting as few locations as possible (one location that covers the line, else the fullest first); other pick lists' reservations are respected; lines without enough stock are shown as short; sorted by location, printable; can be released
+- **Picking**: picked quantity per location, "picked as listed" shortcut, partial picks allowed
+- **Shipping** in one database transaction (`ship_order`): picked units leave stock, a Pending road shipment is created from the warehouse city to the destination, the order closes; it cannot run twice or take more than is in stock
+- Late and due-today orders appear in notifications; order changes in the activity log
+- Database: `supabase/migrations/005_dispatch.sql`
+
 ## Warehouse — next phases
-- **3. Dispatch**: release orders, pick lists by location, pack and create the outbound shipment, FIFO / FEFO
 - **4. Customer portal & billing**: customers see stock and request releases; storage (pallet-day) and handling fees on invoices
-- **5. Operations**: cycle counts, barcode scanning with the phone camera, stock movement and slow-mover reports, low-stock and expiry alerts
+- **5. Operations**: lots and expiry dates (for FIFO / FEFO picking), cycle counts, barcode scanning with the phone camera, stock movement and slow-mover reports, low-stock and expiry alerts
 
 ## Not built yet (ideas for next phases)
 - Email / SMS notifications (needs a server: Supabase Edge Function + an email provider)

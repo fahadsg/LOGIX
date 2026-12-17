@@ -687,7 +687,7 @@ export function DataProvider({ children }) {
         const added = items.map((x, i) => ({
           shipmentId: null, reference: null, address: '', recipient: '', phone: '', ...x,
           id: isDemo ? `DLV-${String(base + i + 1).padStart(5, '0')}` : `DLV-${stampId}${String(i).padStart(3, '0')}`,
-          day: null, driverId: null, seq: null, status: 'Pending', attempts: [], nextAttemptAt: null, deliveredAt: null,
+          day: x.day || null, driverId: null, seq: null, status: 'Pending', attempts: [], nextAttemptAt: null, deliveredAt: null,
           confirmToken: null, confirmStatus: null, confirmSentAt: null, confirmedAt: null, timeWindow: null, locationLat: null, locationLng: null, customerNote: null,
           createdAt: new Date().toISOString(),
         }))
@@ -814,6 +814,16 @@ export function DataProvider({ children }) {
         }))
         return ok === false ? null : r
       },
+
+      // Recipient details of an open stop (name, mobile, address, district).
+      updateDelivery: (id, fields) => commit((d) => ({
+        ...d,
+        deliveries: d.deliveries.map((x) => {
+          if (x.id !== id || !OPEN_DELIVERY.includes(x.status)) return x
+          const f = Object.fromEntries(Object.entries(fields).filter(([k]) => ['recipient', 'phone', 'address', 'districtId'].includes(k)))
+          return { ...x, ...f, districtId: f.districtId === undefined ? x.districtId : f.districtId || null }
+        }),
+      })),
 
       cancelDelivery: (id) => commit((d) => ({
         ...d, deliveries: d.deliveries.map((x) => (x.id === id && OPEN_DELIVERY.includes(x.status) ? { ...x, status: 'Cancelled', driverId: null, seq: null } : x)),

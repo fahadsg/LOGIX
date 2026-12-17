@@ -8,7 +8,7 @@ import { useAuth } from '../data/auth.jsx'
 import { can } from '../data/roles.js'
 import { todayStr } from '../data/inventory.js'
 import {
-  LASTMILE_CITIES, DEPOTS, ACCESS, districtProfiles, routeTimes, settingsOf, clockAt, compassOf, bearing, OPEN_DELIVERY, minutesAfterStart, nextDay, confirmMessage, waLink,
+  LASTMILE_CITIES, DEPOTS, ACCESS, districtProfiles, routeTimes, settingsOf, clockAt, compassOf, bearing, OPEN_DELIVERY, minutesAfterStart, nextDay, confirmMessage, waLink, waNumber,
 } from '../data/lastmile.js'
 import Modal from '../components/Modal.jsx'
 import { EaseBadge, DeliveryBadge, ConfirmBadge, WhatsAppBadge } from '../components/DeliveryBadge.jsx'
@@ -19,6 +19,65 @@ import { useT } from '../i18n/index.jsx'
 
 const EASE_COLOR = { easy: '#059669', normal: '#d97706', hard: '#e11d48' }
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`)
+
+const field = 'mt-1 block w-full rounded-md border border-slate-200 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none'
+
+// A stop typed in by hand (no shipment in the portal), or the recipient details of an existing stop.
+function StopForm({ city, day, stop, onDone }) {
+  const { t } = useT()
+  const { customers, districts, addDeliveries, updateDelivery } = useData()
+  const dn = useDistrictName()
+  const [f, setF] = useState({
+    recipient: stop?.recipient || '', phone: stop?.phone || '', address: stop?.address || '', districtId: stop?.districtId || '',
+    reference: '', customerId: customers[0]?.id || '',
+  })
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const badPhone = f.phone.trim() && !waNumber(f.phone)
+  return (
+    <form className="space-y-3" onSubmit={async (e) => {
+      e.preventDefault()
+      const base = { recipient: f.recipient.trim(), phone: f.phone.trim(), address: f.address.trim(), districtId: f.districtId || null }
+      const ok = stop ? await updateDelivery(stop.id, base)
+        : await addDeliveries([{ ...base, city, day, customerId: f.customerId, reference: f.reference.trim() || null }])
+      if (ok !== false) onDone()
+    }}>
+      <label className="block text-sm font-medium text-slate-700">{t('Recipient name')}
+        <input className={field} value={f.recipient} onChange={set('recipient')} required />
+      </label>
+      <label className="block text-sm font-medium text-slate-700">{t('Mobile number')}
+        <input className={field} dir="ltr" inputMode="tel" value={f.phone} onChange={set('phone')} placeholder="05xxxxxxxx" />
+        {badPhone && <span className="mt-1 block text-xs text-rose-700">{t('Check the phone number')}</span>}
+      </label>
+      <label className="block text-sm font-medium text-slate-700">{t('Address')}
+        <input className={field} value={f.address} onChange={set('address')} />
+      </label>
+      <label className="block text-sm font-medium text-slate-700">{t('District')}
+        <select className={field} value={f.districtId} onChange={set('districtId')}>
+          <option value="">{t('District…')}</option>
+          {districts.filter((d) => d.city === city).map((d) => <option key={d.id} value={d.id}>{dn(d)}</option>)}
+        </select>
+      </label>
+      {!stop && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm font-medium text-slate-700">{t('Customer (sender)')}
+            <select className={field} value={f.customerId} onChange={set('customerId')} required>
+              {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm font-medium text-slate-700">{t('Parcel reference (optional)')}
+            <input className={field} dir="ltr" value={f.reference} onChange={set('reference')} />
+          </label>
+        </div>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onDone} className="rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">{t('Cancel')}</button>
+        <button disabled={badPhone || !f.recipient.trim() || (!stop && !f.customerId)} className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">
+          {stop ? t('Save') : t('Add stop')}
+        </button>
+      </div>
+    </form>
+  )
+}
 
 function AddShipments({ city, onDone }) {
   const { t } = useT()
@@ -50,6 +109,16 @@ function AddShipments({ city, onDone }) {
                   <option value="">{t('District…')}</option>
                   {cityDistricts.map((d) => <option key={d.id} value={d.id}>{dn(d)}</option>)}
                 </select>
+                {v.on && (
+                  <div className="grid w-full gap-2 sm:grid-cols-3">
+                    <input aria-label={t('Recipient for {id}', { id: s.id })} placeholder={t('Recipient name')} value={v.recipient ?? ''}
+                      onChange={(e) => setPick({ ...pick, [s.id]: { ...v, recipient: e.target.value } })} className="rounded-md border border-slate-200 px-2 py-1 text-sm" />
+                    <input aria-label={t('Mobile for {id}', { id: s.id })} placeholder="05xxxxxxxx" dir="ltr" inputMode="tel" value={v.phone ?? ''}
+                      onChange={(e) => setPick({ ...pick, [s.id]: { ...v, phone: e.target.value } })} className="rounded-md border border-slate-200 px-2 py-1 text-sm" />
+                    <input aria-label={t('Address for {id}', { id: s.id })} placeholder={t('Address')} value={v.address ?? (o?.shipTo || '')}
+                      onChange={(e) => setPick({ ...pick, [s.id]: { ...v, address: e.target.value } })} className="rounded-md border border-slate-200 px-2 py-1 text-sm" />
+                  </div>
+                )}
               </li>
             )
           })}
@@ -60,7 +129,10 @@ function AddShipments({ city, onDone }) {
         <button disabled={!chosen.length} onClick={async () => {
           const items = chosen.map(([sid, v]) => {
             const s = shipments.find((x) => x.id === sid)
-            return { shipmentId: sid, customerId: s.customerId, city, districtId: v.districtId || null, recipient: s.customer }
+            return {
+              shipmentId: sid, customerId: s.customerId, city, districtId: v.districtId || null, recipient: v.recipient?.trim() || s.customer,
+              phone: v.phone?.trim() || '', address: (v.address ?? orderOf(sid)?.shipTo ?? '').trim(),
+            }
           })
           if (await addDeliveries(items)) onDone()
         }} className="rounded-md bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">
@@ -255,6 +327,7 @@ function Routes({ city, day }) {
   const dn = useDistrictName()
   const settings = settingsOf(organization)
   const [adding, setAdding] = useState(false)
+  const [stopForm, setStopForm] = useState(null) // 'new' or a stop to edit
   const [result, setResult] = useState(null)
   const cityDistricts = districts.filter((d) => d.city === city)
   const districtOf = new Map(districts.map((d) => [d.id, d]))
@@ -357,9 +430,14 @@ function Routes({ city, day }) {
       <section className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
         <div className="flex items-center justify-between px-5 pt-4">
           <h2 className="text-sm font-semibold text-ink">{t('Stops to plan')}</h2>
-          <button onClick={() => setAdding(true)} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            <Plus size={14} /> {t('Add shipments')}
-          </button>
+          <div className="flex gap-2">
+            <button onClick={() => setStopForm('new')} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <Plus size={14} /> {t('New stop')}
+            </button>
+            <button onClick={() => setAdding(true)} className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <Plus size={14} /> {t('Add shipments')}
+            </button>
+          </div>
         </div>
         <table aria-label={t('Stops to plan')} className="mt-2 w-full min-w-[720px] text-start text-sm">
           <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
@@ -370,7 +448,10 @@ function Routes({ city, day }) {
               <tr key={d.id}>
                 <td className="px-4 py-2 font-medium text-ink">{d.id}</td>
                 <td className="px-4 py-2 text-slate-600">{d.shipmentId ? <Link to={`/shipments/${d.shipmentId}`} className="text-brand-700 hover:underline">{d.shipmentId}</Link> : d.reference}</td>
-                <td className="px-4 py-2 text-slate-600"><bdi>{d.recipient}</bdi></td>
+                <td className="px-4 py-2 text-slate-600">
+                  <bdi>{d.recipient}</bdi>
+                  <div className={`text-xs ${d.phone ? 'text-slate-500' : 'text-rose-600'}`} dir="ltr">{d.phone || t('No mobile number')}</div>
+                </td>
                 <td className="px-4 py-2">
                   <select value={d.districtId || ''} onChange={(e) => setDeliveryDistrict(d.id, e.target.value)} aria-label={t('District for {id}', { id: d.id })}
                     className={`rounded-md border bg-white px-2 py-1 text-sm ${d.districtId ? 'border-slate-200' : 'border-rose-300'}`}>
@@ -380,7 +461,10 @@ function Routes({ city, day }) {
                 </td>
                 <td className="px-4 py-2"><DeliveryBadge delivery={d} /></td>
                 <td className="px-4 py-2"><ConfirmBadge delivery={d} /><WhatsAppBadge message={lastWa.get(d.id)} /></td>
-                <td className="px-4 py-2 text-end"><button onClick={() => cancelDelivery(d.id)} className="text-xs text-slate-500 hover:text-rose-700">{t('Cancel stop')}</button></td>
+                <td className="px-4 py-2 text-end whitespace-nowrap">
+                  <button onClick={() => setStopForm(d)} aria-label={t('Edit {id}', { id: d.id })} className="me-3 text-xs font-medium text-brand-700 hover:underline">{t('Edit')}</button>
+                  <button onClick={() => cancelDelivery(d.id)} className="text-xs text-slate-500 hover:text-rose-700">{t('Cancel stop')}</button>
+                </td>
               </tr>
             ))}
             {!unplanned.length && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-500">{t('Every stop is on a route.')}</td></tr>}
@@ -389,6 +473,11 @@ function Routes({ city, day }) {
         {later.length > 0 && <p className="px-5 py-3 text-xs text-slate-500">{t('{n} stops are moved to a later day.', { n: later.length })}</p>}
       </section>
 
+      {stopForm && (
+        <Modal title={stopForm === 'new' ? t('New stop') : t('Edit {id}', { id: stopForm.id })} onClose={() => setStopForm(null)}>
+          <StopForm city={city} day={day} stop={stopForm === 'new' ? null : stopForm} onDone={() => setStopForm(null)} />
+        </Modal>
+      )}
       {adding && <Modal title={t('Add shipments to deliver')} onClose={() => setAdding(false)}><AddShipments city={city} onDone={() => setAdding(false)} /></Modal>}
     </div>
   )

@@ -666,3 +666,31 @@ test('confirmations: automatic WhatsApp sending (demo), settings for the evening
   await expect(page.getByLabel('Send automatically every evening for the next day')).toBeChecked()
   await expect(page.getByLabel('Send at')).toHaveValue('19:30')
 })
+
+test('stops typed in by hand: recipient, mobile and address, then the WhatsApp message', async ({ page }) => {
+  await login(page, 'Dispatcher')
+  await page.goto('/deliveries?city=Riyadh&day=2026-12-28')
+  await page.getByRole('button', { name: 'New stop' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New stop' })
+  await dialog.getByLabel('Recipient name').fill('Fahad Test')
+  await dialog.getByLabel('Mobile number').fill('12')
+  await expect(dialog.getByText('Check the phone number')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Add stop' })).toBeDisabled()
+  await dialog.getByLabel('Mobile number').fill('0551112233')
+  await dialog.getByLabel('Address').fill('Olaya St 10')
+  await dialog.getByLabel('District').selectOption({ index: 1 })
+  await dialog.getByRole('button', { name: 'Add stop' }).click()
+  const row = page.getByRole('table', { name: 'Stops to plan' }).getByRole('row', { name: /Fahad Test/ })
+  await expect(row).toContainText('0551112233')
+  const id = (await row.innerText()).match(/DLV-\d+/)[0]
+
+  await row.getByRole('button', { name: `Edit ${id}` }).click()
+  const edit = page.getByRole('dialog', { name: `Edit ${id}` })
+  await edit.getByLabel('Mobile number').fill('0559998877')
+  await edit.getByRole('button', { name: 'Save' }).click()
+  await expect(row).toContainText('0559998877')
+
+  await page.getByRole('button', { name: /WhatsApp messages \(\d+\)/ }).click()
+  const item = page.getByRole('list', { name: 'Messages to send' }).getByRole('listitem', { name: id })
+  await expect(item.getByRole('link', { name: 'Open WhatsApp' })).toHaveAttribute('href', /^https:\/\/wa\.me\/966559998877\?text=/)
+})

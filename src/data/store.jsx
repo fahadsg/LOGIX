@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { loadAll, persist, resetDemo, seedState, diffStates, rpc, needsUpgrade } from './backend.js'
+import { loadAll, loadTable, persist, resetDemo, seedState, diffStates, rpc, needsUpgrade, invokeFunction } from './backend.js'
+import { dueForConfirm, sendBatch } from '../../supabase/functions/_shared/whatsapp.js'
 import { stockId, locationId, goodQty, OPEN_RECEIPT, OPEN_ORDER, allocate, pickId, warehouseOf, customerPallets, todayStr } from './inventory.js'
 import { unbilledServices, dayBefore } from './billing.js'
 import { timeline, buildInvoice, setCurrency } from './mock.js'
 import { activeInvoices, buildCreditNote, newUuid } from './zatca.js'
-import { planDay, retrySlot, settingsOf, attemptsOn, localDay, nextDay, minutesAfterStart, OPEN_DELIVERY, STANDARD_DISTRICTS } from './lastmile.js'
+import { planDay, retrySlot, settingsOf, attemptsOn, localDay, nextDay, minutesAfterStart, OPEN_DELIVERY, STANDARD_DISTRICTS, newToken } from './lastmile.js'
 import { useAuth } from './auth.jsx'
 import { isDemo } from '../lib/supabase.js'
 import { useT } from '../i18n/index.jsx'
@@ -209,6 +210,15 @@ export function DataProvider({ children }) {
     }).filter((b) => b.shipments.length || b.services.lines.length)
     const invoicedIds = new Set(activeInvoices(data.invoices).flatMap((i) => i.shipmentIds))
 
+    const refreshDeliveries = async () => {
+      try {
+        const [rows, messages] = await Promise.all([loadTable('deliveries'), loadTable('whatsappMessages')])
+        if (!rows) return
+        const next = { ...dataRef.current, deliveries: rows, whatsappMessages: messages || dataRef.current.whatsappMessages || [] }
+        dataRef.current = next
+        setData(next)
+      } catch (e) { setError(e.message) }
+    }
     return {
       ...data,
       shipments,
@@ -234,6 +244,7 @@ export function DataProvider({ children }) {
       storageDays: mine(data.storageDays || []),
       districts: data.districts || [],
       deliveries: mine(data.deliveries || []),
+      whatsappMessages: isCustomer ? [] : data.whatsappMessages || [],
       billable,
       saving,
       error,
@@ -677,6 +688,7 @@ export function DataProvider({ children }) {
           shipmentId: null, reference: null, address: '', recipient: '', phone: '', ...x,
           id: isDemo ? `DLV-${String(base + i + 1).padStart(5, '0')}` : `DLV-${stampId}${String(i).padStart(3, '0')}`,
           day: null, driverId: null, seq: null, status: 'Pending', attempts: [], nextAttemptAt: null, deliveredAt: null,
+          confirmToken: null, confirmStatus: null, confirmSentAt: null, confirmedAt: null, timeWindow: null, locationLat: null, locationLng: null, customerNote: null,
           createdAt: new Date().toISOString(),
         }))
         return { ...d, deliveries: [...(d.deliveries || []), ...added] }
@@ -753,6 +765,56 @@ export function DataProvider({ children }) {
         return ok === false ? null : outcome
       },
 
+      // Fetches the latest stops (customers' answers arrive from their confirmation links).
+      refreshDeliveries,
+
+      // Gives every open stop of a city's day that has a phone number a private confirmation link (once).
+      // Returns the stops to message: [{ delivery, token }].
+      async prepareConfirmations({ city, day }) {
+        const d = dataRef.current
+        const due = (x) => x.city === city && OPEN_DELIVERY.includes(x.status) && x.phone && (x.day === day || (!x.day && x.status === 'Pending'))
+          && x.confirmStatus !== 'confirmed' && x.confirmStatus !== 'postponed'
+        const list = (d.deliveries || []).filter(due)
+        const tokens = new Map(list.map((x) => [x.id, x.confirmToken || newToken()]))
+        const sentAt = new Date().toISOString()
+        const ok = await commit((x) => ({
+          ...x,
+          deliveries: x.deliveries.map((y) => (tokens.has(y.id) && !y.confirmToken
+            ? { ...y, confirmToken: tokens.get(y.id), confirmStatus: 'sent', confirmSentAt: sentAt } : y)),
+        }))
+        return ok === false ? null : list.map((x) => ({ delivery: dataRef.current.deliveries.find((y) => y.id === x.id), token: tokens.get(x.id) }))
+      },
+
+      // Sends the confirmation message to every stop of the day that has not had one. In demo mode nothing
+      // leaves the browser: the same code runs with a pretend WhatsApp. Returns { sent, failed, errors } or null.
+      async sendWhatsApp({ city, day }) {
+        if (!isDemo) {
+          try {
+            const r = await invokeFunction('whatsapp-send', { action: 'send', city, day })
+            await refreshDeliveries()
+            return r
+          } catch (e) { setError(translate(e.message)); return null }
+        }
+        const d = dataRef.current
+        const org = d.organizations[0]
+        const marks = new Map()
+        const rows = []
+        let n = (d.whatsappMessages || []).length
+        const r = await sendBatch({
+          org, confirm: dueForConfirm(d.deliveries || [], { day, city }), origin: window.location.origin,
+          customers: new Map(d.customers.map((c) => [c.id, c.name])),
+          repo: { markSent: async (id, token, at) => { marks.set(id, { token, at }) }, log: async (list) => { rows.push(...list) } },
+          send: async () => ({ ok: true, id: `wamid.demo${++n}` }),
+        })
+        const ok = await commit((x) => ({
+          ...x,
+          deliveries: x.deliveries.map((y) => (marks.has(y.id) && !y.confirmStatus
+            ? { ...y, confirmToken: y.confirmToken || marks.get(y.id).token, confirmStatus: 'sent', confirmSentAt: marks.get(y.id).at } : y)),
+          whatsappMessages: [...rows.map((m) => ({ id: crypto.randomUUID(), ...m })), ...(x.whatsappMessages || [])],
+        }))
+        return ok === false ? null : r
+      },
+
       cancelDelivery: (id) => commit((d) => ({
         ...d, deliveries: d.deliveries.map((x) => (x.id === id && OPEN_DELIVERY.includes(x.status) ? { ...x, status: 'Cancelled', driverId: null, seq: null } : x)),
       })),
@@ -796,7 +858,7 @@ export function DataProvider({ children }) {
         ? resetAll
         : null,
     }
-  }, [data, user, saving, error, commit, resetAll])
+  }, [data, user, saving, error, commit, resetAll, setData])
 
   if (error && !data && !user?.needsOnboarding) {
     if (needsUpgrade(error)) {

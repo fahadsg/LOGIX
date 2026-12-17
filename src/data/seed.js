@@ -30,7 +30,7 @@ export function seedState() {
     orders: seedOrders, orderLines: seedOrderLines, picks: seedPicks,
     serviceRates: SERVICE_RATE_DEFAULTS, storageDays: seedStorageDays,
     movements: seedMovements, counts: seedCounts, countLines: seedCountLines,
-    districts: seedDistricts, deliveries: seedDeliveries,
+    districts: seedDistricts, deliveries: seedDeliveries, whatsappMessages: [],
     organizations: [seedOrganization], members: seedMembers, invitations: [], auditLog: [],
   }
 }

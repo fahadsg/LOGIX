@@ -170,6 +170,48 @@ function orderDistricts(city, groups) {
 }
 const flatten = (groups) => groups.flatMap((g) => g.stops)
 
+// ── delivery time windows the customer can choose when confirming (clock times).
+export const WINDOWS = { morning: ['08:00', '12:00'], afternoon: ['12:00', '16:00'], evening: ['16:00', '20:00'] }
+export const TIME_WINDOWS = ['morning', 'afternoon', 'evening', 'any']
+const clockMin = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m }
+// A window as minutes after the shift start ([from, to]); null for 'any' or none.
+export function windowRange(w, startTime = DEFAULT_SETTINGS.startTime) {
+  if (!WINDOWS[w]) return null
+  const s0 = clockMin(startTime)
+  return [clockMin(WINDOWS[w][0]) - s0, clockMin(WINDOWS[w][1]) - s0]
+}
+// The windows a customer may pick: those that overlap the driver's shift.
+export function windowsFor(settings = DEFAULT_SETTINGS) {
+  return Object.keys(WINDOWS).filter((w) => {
+    const [a, b] = windowRange(w, settings.startTime)
+    return b > 0 && a < settings.shiftMinutes
+  })
+}
+// A stop with its time window applied: the driver arrives no earlier than the window start.
+export function withWindow(stop, settings = DEFAULT_SETTINGS) {
+  const r = windowRange(stop.timeWindow, settings.startTime)
+  if (!r) return stop
+  const notBefore = Math.max(stop.notBefore ?? 0, r[0], 0)
+  return { ...stop, notBefore, latest: r[1] }
+}
+export const isConfirmed = (d) => d.confirmStatus === 'confirmed'
+
+// The driver's order of stops: districts in route order, and within that the customers' time windows,
+// morning first. Stops without a window go with the first window of their district (or the morning).
+export function sequence(groups, settings = DEFAULT_SETTINGS) {
+  const windowed = groups.some((g) => g.stops.some((x) => WINDOWS[x.timeWindow]))
+  if (!windowed) return flatten(groups)
+  const phases = Object.keys(WINDOWS)
+  const out = []
+  for (const ph of phases) {
+    for (const g of groups) {
+      const own = phases.find((x) => g.stops.some((st) => st.timeWindow === x)) || phases[0]
+      for (const st of g.stops) if (st.timeWindow === ph || (!WINDOWS[st.timeWindow] && own === ph)) out.push(withWindow(st, settings))
+    }
+  }
+  return out
+}
+
 // Plans one city's day. deliveries: open stops to plan (each { id, districtId, ... }); drivers: driver ids.
 // Fills each driver up to the shift, dropping the most expensive stops first when a zone is too big, then
 // moves dropped stops to drivers with time left. Returns { routes: [{ driverId, zone, stops, eta, minutes }],
@@ -193,24 +235,26 @@ export function planDay({ city, districts, deliveries, history = [], drivers, se
   const shift = settings.shiftMinutes
 
   const routes = zones.map((z, i) => {
-    const groups = z.profiles.map((p) => ({ profile: p, stops: open.filter((d) => d.districtId === p.district.id) })).filter((g) => g.stops.length)
+    // Confirmed stops first in each district, so the unconfirmed ones are the first to drop when time runs out.
+    const groups = z.profiles.map((p) => ({ profile: p, stops: open.filter((d) => d.districtId === p.district.id).sort((a, b) => isConfirmed(b) - isConfirmed(a)) })).filter((g) => g.stops.length)
     return { driverId: drivers[i], zone: z, groups: orderDistricts(city, groups) }
   })
   for (let i = zones.length; i < drivers.length; i++) routes.push({ driverId: drivers[i], zone: null, groups: [] })
 
-  const timeOf = (r) => routeTimes(city, flatten(r.groups), profiles, { start: startMin }).minutes
+  const timeOf = (r) => routeTimes(city, sequence(r.groups, settings), profiles, { start: startMin }).minutes
   const pool = []
   // Too much work: drop stops where each delivery costs the most until the route fits.
   for (const r of routes) {
     while (r.groups.length && timeOf(r) > shift) {
-      const worst = [...r.groups].sort((a, b) => (b.profile.stopCost + (b.stops.length === 1 ? b.profile.drive : 0))
+      const unsure = (g) => (isConfirmed(g.stops.at(-1)) ? 0 : 1)
+      const worst = [...r.groups].sort((a, b) => unsure(b) - unsure(a) || (b.profile.stopCost + (b.stops.length === 1 ? b.profile.drive : 0))
         - (a.profile.stopCost + (a.stops.length === 1 ? a.profile.drive : 0)))[0]
       pool.push({ stop: worst.stops.pop(), profile: worst.profile })
       if (!worst.stops.length) r.groups.splice(r.groups.indexOf(worst), 1)
     }
   }
   // Cheapest stops first: give each to the driver whose route grows least and still fits.
-  pool.sort((a, b) => a.profile.stopCost - b.profile.stopCost)
+  pool.sort((a, b) => isConfirmed(b.stop) - isConfirmed(a.stop) || a.profile.stopCost - b.profile.stopCost)
   for (const { stop, profile } of pool) {
     let best = null
     for (const r of routes) {
@@ -236,9 +280,9 @@ export function planDay({ city, districts, deliveries, history = [], drivers, se
     profiles,
     unplanned,
     routes: routes.map((r) => {
-      const stops = flatten(r.groups)
+      const stops = sequence(r.groups, settings)
       const t = routeTimes(city, stops, profiles, { start: startMin })
-      return { driverId: r.driverId, zone: r.zone, stops, eta: t.eta, minutes: t.minutes }
+      return { driverId: r.driverId, zone: r.zone, stops, eta: t.eta, minutes: t.minutes, late: stops.filter((x, i) => x.latest != null && t.eta[i] > x.latest).map((x) => x.id) }
     }),
   }
 }
@@ -247,12 +291,13 @@ export function planDay({ city, districts, deliveries, history = [], drivers, se
 // remaining: the driver's other stops still to do, in order; from: the district the driver is in now.
 // nowMin / notBeforeMin: minutes after the shift start. Returns the index in `remaining` to insert at
 // (the cheapest place at or after the earliest retry time), or -1 if it no longer fits in the shift.
-export function retrySlot({ city, districts, history = [], remaining, stop, from, nowMin, notBeforeMin, settings = DEFAULT_SETTINGS }) {
+export function retrySlot({ city, districts, history = [], remaining: rest, stop, from, nowMin, notBeforeMin, settings = DEFAULT_SETTINGS }) {
   const profiles = districtProfiles(districts, history, city)
+  const remaining = rest.map((x) => withWindow(x, settings))
   let best = -1
   let bestMin = Infinity
   for (let i = 0; i <= remaining.length; i++) {
-    const seq = [...remaining.slice(0, i), { ...stop, notBefore: notBeforeMin, secondVisit: true }, ...remaining.slice(i)]
+    const seq = [...remaining.slice(0, i), { ...withWindow(stop, settings), notBefore: Math.max(notBeforeMin, withWindow(stop, settings).notBefore ?? 0), secondVisit: true }, ...remaining.slice(i)]
     const { minutes } = routeTimes(city, seq, profiles, { from, start: nowMin })
     if (minutes <= settings.shiftMinutes && minutes < bestMin - 1e-9) { bestMin = minutes; best = i }
   }
@@ -329,3 +374,11 @@ export const STANDARD_DISTRICTS = [
   ['DMM-RAKAH', 'Dammam', 'Al Rakah', 'الراكة', 26.35, 50.2, 'normal'],
   ['DMM-HAMRA', 'Dammam', 'Al Hamra', 'الحمراء', 26.43, 50.03, 'easy'],
 ].map(([id, city, name, nameAr, lat, lng, access]) => ({ id, city, name, nameAr, lat, lng, access }))
+
+// ── customer confirmation (sent by WhatsApp): a private link per stop.
+import { waNumber } from '../../supabase/functions/_shared/whatsapp.js'
+export { newToken, waNumber, confirmMessage } from '../../supabase/functions/_shared/whatsapp.js'
+export const waLink = (phone, text) => {
+  const n = waNumber(phone)
+  return n ? `https://wa.me/${n}?text=${encodeURIComponent(text)}` : null
+}

@@ -24,12 +24,21 @@ create table organizations (
   delivery_shift_minutes int not null default 480,
   delivery_max_attempts int not null default 2,
   delivery_start_time text not null default '08:00',
+  -- automatic WhatsApp confirmations (Edge Function whatsapp-send): on/off, evening send time, reminder, template
+  whatsapp_auto boolean not null default false,
+  whatsapp_send_time text not null default '18:00',
+  whatsapp_reminder_hours int not null default 3,
+  whatsapp_template text not null default 'delivery_confirm',
+  whatsapp_language text not null default 'ar',
   email text,
   phone text,
   created_at timestamptz not null default now(),
   constraint organizations_delivery_check check (
     delivery_retry_minutes between 15 and 720 and delivery_shift_minutes between 60 and 960
-    and delivery_max_attempts between 1 and 3 and delivery_start_time ~ '^[0-2][0-9]:[0-5][0-9]$')
+    and delivery_max_attempts between 1 and 3 and delivery_start_time ~ '^[0-2][0-9]:[0-5][0-9]$'),
+  constraint organizations_whatsapp_check check (
+    whatsapp_send_time ~ '^[0-2][0-9]:[0-5][0-9]$' and whatsapp_reminder_hours between 0 and 24
+    and whatsapp_template ~ '^[a-z0-9_]{1,100}$' and whatsapp_language ~ '^[a-z]{2}(_[A-Z]{2})?$')
 );
 
 create table profiles (
@@ -384,6 +393,21 @@ create table deliveries (
   next_attempt_at timestamptz,
   delivered_at timestamptz,
   created_at timestamptz not null default now(),
+  -- confirmation by the customer (private link sent by WhatsApp)
+  confirm_token text,
+  confirm_status text,
+  confirm_sent_at timestamptz,
+  confirmed_at timestamptz,
+  time_window text,
+  location_lat numeric,
+  location_lng numeric,
+  customer_note text,
+  constraint deliveries_confirm_check check (
+    (confirm_status is null or confirm_status in ('sent', 'confirmed', 'postponed'))
+    and (time_window is null or time_window in ('morning', 'afternoon', 'evening', 'any'))
+    and (confirm_token is null or length(confirm_token) >= 20)
+    and (customer_note is null or length(customer_note) <= 300)
+    and (location_lat is null or location_lat between -90 and 90) and (location_lng is null or location_lng between -180 and 180)),
   primary key (org_id, id),
   foreign key (org_id, customer_id) references customers(org_id, id),
   foreign key (org_id, shipment_id) references shipments(org_id, id) on delete set null (shipment_id),
@@ -394,6 +418,24 @@ create table deliveries (
 create index deliveries_day_idx on deliveries(org_id, city, day);
 create index deliveries_shipment_idx on deliveries(org_id, shipment_id);
 create index deliveries_customer_idx on deliveries(org_id, customer_id);
+create unique index deliveries_token_idx on deliveries(confirm_token) where confirm_token is not null;
+
+-- WhatsApp messages sent to customers, and their replies. Written only by the Edge Functions (service role).
+create table whatsapp_messages (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizations(id) on delete cascade,
+  delivery_id text not null,
+  kind text not null check (kind in ('confirm', 'reminder', 'reply')),
+  to_phone text,
+  wa_id text unique,
+  status text not null check (status in ('sent', 'delivered', 'read', 'failed', 'received')),
+  error text,
+  body text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index whatsapp_messages_delivery_idx on whatsapp_messages(org_id, delivery_id);
+create index whatsapp_messages_phone_idx on whatsapp_messages(to_phone, created_at desc);
 
 
 create table invoices (
@@ -606,6 +648,53 @@ end $$;
 
 -- Completes a cycle count in one transaction: every line must be counted; stock is set to the
 -- counted quantities and each difference is recorded as a 'count' movement.
+-- ───────────────────────── delivery confirmations (public link, no sign-in)
+-- What the link shows: only this stop, and only what the recipient needs. No sign-in (anon may call it).
+create or replace function public.delivery_by_token(p_token text) returns jsonb
+  language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'id', d.id, 'reference', coalesce(d.shipment_id, d.reference), 'recipient', d.recipient, 'address', d.address,
+    'city', d.city, 'district', ds.name, 'districtAr', ds.name_ar, 'day', d.day, 'status', d.status,
+    'confirmStatus', d.confirm_status, 'timeWindow', d.time_window, 'note', d.customer_note, 'hasLocation', d.location_lat is not null,
+    'company', coalesce(o.legal_name, o.name), 'store', c.name, 'startTime', o.delivery_start_time, 'shiftMinutes', o.delivery_shift_minutes)
+  from deliveries d
+  join organizations o on o.id = d.org_id
+  join customers c on c.org_id = d.org_id and c.id = d.customer_id
+  left join districts ds on ds.org_id = d.org_id and ds.id = d.district_id
+  where length(p_token) >= 20 and d.confirm_token = p_token and d.created_at > now() - interval '60 days'
+$$;
+
+create or replace function public.confirm_delivery(p_token text, p_address text, p_lat numeric, p_lng numeric, p_window text, p_note text)
+  returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_window is null or p_window not in ('morning', 'afternoon', 'evening', 'any') then raise exception 'Choose a delivery time'; end if;
+  if length(coalesce(p_note, '')) > 300 or length(coalesce(p_address, '')) > 300 then raise exception 'The note is too long'; end if;
+  update deliveries set
+    address = coalesce(nullif(btrim(p_address), ''), address),
+    location_lat = coalesce(p_lat, location_lat), location_lng = coalesce(p_lng, location_lng),
+    time_window = p_window, customer_note = nullif(btrim(coalesce(p_note, '')), ''),
+    confirm_status = 'confirmed', confirmed_at = now()
+  where length(p_token) >= 20 and confirm_token = p_token and status in ('Pending', 'Assigned', 'NoAnswer')
+    and created_at > now() - interval '60 days';
+  if not found then raise exception 'This link is no longer valid'; end if;
+end $$;
+
+-- Not at home that day: deliver on another day, tomorrow up to two weeks ahead (Riyadh time).
+create or replace function public.postpone_delivery(p_token text, p_day date)
+  returns void language plpgsql security definer set search_path = public as $$
+declare today date := (now() at time zone 'Asia/Riyadh')::date;
+begin
+  if p_day is null or p_day <= today or p_day > today + 14 then raise exception 'Choose a day in the next two weeks'; end if;
+  update deliveries set day = p_day, status = 'Pending', driver_id = null, seq = null, next_attempt_at = null,
+    confirm_status = 'postponed', confirmed_at = now()
+  where length(p_token) >= 20 and confirm_token = p_token and status in ('Pending', 'Assigned', 'NoAnswer')
+    and created_at > now() - interval '60 days';
+  if not found then raise exception 'This link is no longer valid'; end if;
+end $$;
+
+grant execute on function public.delivery_by_token(text), public.confirm_delivery(text, text, numeric, numeric, text, text),
+  public.postpone_delivery(text, date) to anon, authenticated;
+
 -- ───────────────────────── e-invoicing (ZATCA)
 -- Issued invoices are final (ZATCA): only payment status changes. Corrections go through credit_invoice().
 create or replace function public.invoices_lock() returns trigger
@@ -759,6 +848,7 @@ grant select on storage_days to authenticated;
 grant select, insert on movements to authenticated;
 grant select, insert, update, delete on counts, count_lines to authenticated;
 grant select, insert, update, delete on districts, deliveries to authenticated;
+grant select on whatsapp_messages to authenticated;
 grant execute on function public.my_org(), public.my_role(), public.my_customer(),
   public.is_staff(), public.is_admin() to authenticated;
 
@@ -789,6 +879,7 @@ alter table counts        enable row level security;
 alter table count_lines   enable row level security;
 alter table districts     enable row level security;
 alter table deliveries    enable row level security;
+alter table whatsapp_messages enable row level security;
 
 create policy "org read" on organizations for select using (id = my_org());
 create policy "org admin update" on organizations for update using (id = my_org() and is_admin()) with check (id = my_org());
@@ -881,6 +972,7 @@ create policy "districts read" on districts for select using (org_id = my_org())
 create policy "districts staff" on districts for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 create policy "deliveries read" on deliveries for select using (org_id = my_org() and (is_staff() or customer_id = my_customer()));
 create policy "deliveries staff" on deliveries for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
+create policy "whatsapp messages read" on whatsapp_messages for select using (org_id = my_org() and is_staff());
 create policy "count lines staff" on count_lines for all using (org_id = my_org() and is_staff()) with check (org_id = my_org() and is_staff());
 
 -- Nightly storage snapshot at 23:50 Riyadh time, if pg_cron can be enabled (Supabase: yes). Otherwise the

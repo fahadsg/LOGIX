@@ -32,7 +32,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check supabase/functions/whatsapp-send/index.ts supabase/functions/whatsapp-webhook/index.ts
+      - run: deno check --config supabase/functions/deno.json supabase/functions/whatsapp-send/index.ts supabase/functions/whatsapp-webhook/index.ts
 
   e2e:
     name: Browser tests
